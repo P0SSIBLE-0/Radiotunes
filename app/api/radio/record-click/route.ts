@@ -10,7 +10,9 @@ export async function POST(request: Request) {
 
   // Don't wait for the external API call to finish.
   // This makes the client-side experience much faster.
-  withRadioApi((api) => api.sendStationClick(stationId)).catch(console.error);
+  withRadioApi((api, fetchConfig) =>
+    api.sendStationClick(stationId, fetchConfig)
+  ).catch(console.error);
 
   // Immediately return a success response.
   return NextResponse.json({ ok: true, message: 'Click recorded' });

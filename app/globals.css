@@ -53,7 +53,7 @@ body, html, #root {
   width: 100%;
   height: 100%;
   overflow: hidden; /* Prevent scrollbars on the body itself */
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-inter), 'Inter', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--color-background); /* Updated background to match map */

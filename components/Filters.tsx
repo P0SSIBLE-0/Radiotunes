@@ -115,27 +115,46 @@ const Filters: React.FC = () => {
         {/* Tab panels */}
         <div className="relative">
           {activeTab === "genres" ? (
-            <div className="flex items-center space-x-2 overflow-x-auto py-1 no-scrollbar">
-              {GENRES.length > 0 ? (
-                GENRES.map((genre) => (
-                  <button
-                    key={genre}
-                    type="button"
-                    onClick={() => setSelectedGenre(genre)}
-                    className={pillClass(selectedGenre === genre && !selectedMood)}
+            <div>
+              <div className="flex items-center space-x-2 overflow-x-auto py-1 no-scrollbar">
+                {GENRES.length > 0 ? (
+                  GENRES.map((genre) => (
+                    <button
+                      key={genre}
+                      type="button"
+                      onClick={() => setSelectedGenre(genre)}
+                      className={pillClass(selectedGenre === genre && !selectedMood)}
+                    >
+                      {genre === "All" && (
+                        <ListFilter size={12} className="inline mr-1.5" />
+                      )}
+                      {genre === "Favorites" && (
+                        <Heart size={12} className="inline mr-1.5" />
+                      )}
+                      {genre}
+                    </button>
+                  ))
+                ) : (
+                  <p className="text-sm text-gray-600">Loading genres...</p>
+                )}
+              </div>
+              <AnimatePresence initial={false}>
+                {selectedGenre === "Favorites" && matchCount === 0 && (
+                  <motion.p
+                    key="favorites-empty"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2, ease: "easeOut" }}
+                    className="overflow-hidden text-xs text-secondary px-1"
+                    aria-live="polite"
                   >
-                    {genre === "All" && (
-                      <ListFilter size={12} className="inline mr-1.5" />
-                    )}
-                    {genre === "Favorites" && (
-                      <Heart size={12} className="inline mr-1.5" />
-                    )}
-                    {genre}
-                  </button>
-                ))
-              ) : (
-                <p className="text-sm text-gray-600">Loading genres...</p>
-              )}
+                    <span className="block mt-2">
+                      No favorite stations yet — tap the heart icon on any station.
+                    </span>
+                  </motion.p>
+                )}
+              </AnimatePresence>
             </div>
           ) : (
             <div>

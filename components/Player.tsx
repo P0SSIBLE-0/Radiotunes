@@ -23,20 +23,38 @@ const getCurrentTime = () =>
     minute: "2-digit",
   });
 
-const Player: React.FC = () => {
-  const [isExpanded, setIsExpanded] = useState(false);
+const LiveClock: React.FC = React.memo(() => {
   const [time, setTime] = useState(getCurrentTime);
 
+  useEffect(() => {
+    let intervalId: ReturnType<typeof setInterval> | undefined;
+    const msUntilNextMinute = (60 - new Date().getSeconds()) * 1000;
+    const timeoutId = setTimeout(() => {
+      setTime(getCurrentTime());
+      intervalId = setInterval(() => setTime(getCurrentTime()), 60_000);
+    }, msUntilNextMinute);
 
+    return () => {
+      clearTimeout(timeoutId);
+      if (intervalId !== undefined) clearInterval(intervalId);
+    };
+  }, []);
 
+  return <span className="font-mono text-sm">{time}</span>;
+});
+LiveClock.displayName = "LiveClock";
 
+const Player: React.FC = () => {
+  const [isExpanded, setIsExpanded] = useState(false);
   const currentStation = useAppStore((s) => s.currentStation);
   const isPlaying = useAppStore((s) => s.isPlaying);
   const isLoading = useAppStore((s) => s.isLoading);
   const errorFetchingStations = useAppStore((s) => s.errorFetchingStations);
   const favoriteStationIds = useAppStore((s) => s.favoriteStationIds);
-  const currentSound = useAppStore((s) => s.currentSound);
   const togglePlayPause = useAppStore((s) => s.togglePlayPause);
+  const play = useAppStore((s) => s.play);
+  const pause = useAppStore((s) => s.pause);
+  const playNextStation = useAppStore((s) => s.playNextStation);
   const playRandomStation = useAppStore((s) => s.playRandomStation);
   const locateCurrentStation = useAppStore((s) => s.locateCurrentStation);
   const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
@@ -44,15 +62,79 @@ const Player: React.FC = () => {
   const setVolume = useAppStore((s) => s.setVolume);
   const volume = useAppStore((s) => s.volume);
 
-  // Effect for the live clock in the expanded view
+  // OS Media Session integration (lock screen / hardware media keys)
   useEffect(() => {
-    if (isExpanded) {
-      const timer = setInterval(() => {
-        setTime(getCurrentTime());
-      }, 1000);
-      return () => clearInterval(timer);
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const { mediaSession } = navigator;
+
+    if (currentStation && typeof MediaMetadata !== "undefined") {
+      mediaSession.metadata = new MediaMetadata({
+        title: currentStation.name,
+        artist: currentStation.country || "Radiotunes",
+        album: "Radiotunes",
+        artwork: currentStation.favicon ? [{ src: currentStation.favicon }] : [],
+      });
+    } else if (!currentStation) {
+      mediaSession.metadata = null;
     }
-  }, [isExpanded]);
+
+    mediaSession.playbackState = isPlaying ? "playing" : "paused";
+  }, [currentStation, isPlaying]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const { mediaSession } = navigator;
+    const safeSetActionHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null
+    ) => {
+      try {
+        mediaSession.setActionHandler(action, handler);
+      } catch {
+        // Ignore unsupported Media Session actions in older WebViews.
+      }
+    };
+
+    safeSetActionHandler("play", () => {
+      play().catch(console.warn);
+    });
+    safeSetActionHandler("pause", () => {
+      pause();
+    });
+    safeSetActionHandler("nexttrack", () => {
+      playNextStation();
+    });
+
+    return () => {
+      safeSetActionHandler("play", null);
+      safeSetActionHandler("pause", null);
+      safeSetActionHandler("nexttrack", null);
+    };
+  }, [play, pause, playNextStation]);
+
+  // Global Spacebar shortcut for play/pause when not typing or focusing interactive elements
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.tagName === "A" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      togglePlayPause();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [togglePlayPause]);
 
   // Show error toast when errorFetchingStations changes
   useEffect(() => {
@@ -91,18 +173,18 @@ const Player: React.FC = () => {
     if (navigator.share) {
       try {
         await navigator.share(shareData);
-        console.log("Station shared successfully!");
       } catch (err) {
-        console.error("Share failed:", err);
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        console.warn("Share failed:", err);
       }
     } else {
       // Fallback for desktop: copy URL to clipboard
       try {
         await navigator.clipboard.writeText(shareUrl);
-        alert("Link copied to clipboard!"); // Simple feedback
+        toast.success("Link copied to clipboard!");
       } catch (err) {
-        console.error("Failed to copy link:", err);
-        alert("Failed to copy link.");
+        console.warn("Failed to copy link:", err);
+        toast.error("Failed to copy link.");
       }
     }
   };
@@ -129,9 +211,9 @@ const Player: React.FC = () => {
       <motion.div
         layout="position"
         transition={{ type: "spring", damping: 25, stiffness: 550, duration: 0.3 }}
-        className="w-full bg-linear-to-br from-background/90 via-background/750 to-primary/5 backdrop-blur-lg -border-2 border-background/10 shadow-xl p-4"
+        className="w-full bg-background/40 backdrop-blur-md saturate-100 -border-2 border-background/10 shadow-lg p-4"
         style={{
-          borderRadius: isExpanded ? "24px" : "16px",
+          borderRadius: isExpanded ? "20px" : "16px",
         }}
       >
         {isExpanded ? (
@@ -139,10 +221,10 @@ const Player: React.FC = () => {
           <div className="flex flex-col gap-4 py-2">
             {/* Top Bar: Time and Utility Icons */}
             <div className="flex justify-between items-center text-primary">
-              <span className="font-mono text-sm">{time}</span>
+              <LiveClock />
               <div className="flex items-center gap-3">
-                <button title="Share">
-                  <Share2 onClick={handleShare} size={18} />
+                <button type="button" onClick={handleShare} title="Share" aria-label="Share station">
+                  <Share2 size={18} />
                 </button>
                 <button onClick={toggleDarkMode} title="Theme">
                   <Moon size={18} />
@@ -184,7 +266,7 @@ const Player: React.FC = () => {
                   </motion.div>
                 )}
               </button>
-              <Volume currentSound={currentSound} setVolume={setVolume} volume={volume} />
+              <Volume setVolume={setVolume} volume={volume} />
               <button
                 title={
                   isFavorite ? "Remove from favorites" : "Add to favorites"
@@ -236,7 +318,7 @@ const Player: React.FC = () => {
                   </motion.div>
                 )}
               </button>
-              <Volume currentSound={currentSound} setVolume={setVolume} volume={volume} />
+              <Volume setVolume={setVolume} volume={volume} />
               <button
                 title={
                   isFavorite ? "Remove from favorites" : "Add to favorites"
@@ -246,7 +328,7 @@ const Player: React.FC = () => {
               >
                 <Heart size={20} fill={isFavorite ? "red" : "none"} />
               </button>
-              <button onClick={() => { setTime(getCurrentTime()); setIsExpanded(true); }} title="Expand">
+              <button onClick={() => setIsExpanded(true)} title="Expand">
                 <Maximize2 size={20} />
               </button>
             </div>

@@ -1,7 +1,13 @@
 import type { StateCreator } from "zustand";
 import type { Mood, RadioState, Station } from "@/types/radio.t.ts";
 import { getCachedStations, setCachedStations } from "@/utils/cache";
+import {
+  findStationForLocation,
+  getApproximateLocation,
+  type ApproxLocation,
+} from "@/utils/location";
 import { stationMatchesMood } from "@/utils/moods";
+import { getLastSelectedStation } from "@/store/playerSlice";
 import {
   fetchStations,
   fetchGenres as fetchGenresApi,
@@ -23,8 +29,9 @@ const applyFilters = (get: SliceGet, set: SliceSet) => {
 
   let filtered = stations;
   if (selectedGenre === "Favorites") {
+    const favoriteSet = new Set(favoriteStationIds);
     filtered = filtered.filter((station) =>
-      favoriteStationIds.includes(station.stationuuid)
+      favoriteSet.has(station.stationuuid)
     );
   } else if (selectedGenre && selectedGenre !== "All") {
     const genreToFilter = selectedGenre.toLowerCase();
@@ -58,23 +65,45 @@ export const createStationSlice: StateCreator<
   fetchAndSetStations: async (autoSelectFirst = false) => {
     // If we're already fetching in the background or have loaded everything, don't start again.
     if (get().isLoadingStations || get().allStationsLoaded) return;
-    const selectInitialStation = (stations: Station[]) => {
+
+    const selectInitialStation = (stations: Station[]): boolean => {
       const initialId = get().initialStationId;
-      if (initialId) {
-        const stationToSelect = stations.find(
-          (s) => s.stationuuid === initialId
-        );
-        if (stationToSelect) {
-          const stationIndex = stations.indexOf(stationToSelect);
-          console.log(`Auto-selecting shared station: ${stationToSelect.name}`);
-          get().selectStation(stationToSelect, stationIndex);
-          // Clear the initial ID so it doesn't get re-selected on a filter change
-          get().setInitialStationId(null);
-          return true; // Indicate that a station was selected
-        }
-      }
-      return false; // No initial station was selected
+      if (!initialId) return false;
+      const stationIndex = stations.findIndex((s) => s.stationuuid === initialId);
+      if (stationIndex === -1) return false;
+
+      const stationToSelect = stations[stationIndex];
+      console.log(`Auto-selecting shared station: ${stationToSelect.name}`);
+      get().selectStation(stationToSelect, stationIndex, { persist: false });
+      // Clear the initial ID so it doesn't get re-selected on a filter change
+      get().setInitialStationId(null);
+      return true;
     };
+
+    const syncSavedStationIndex = (stations: Station[]) => {
+      const current = get().currentStation;
+      if (!current) return;
+      const idx = stations.findIndex((s) => s.stationuuid === current.stationuuid);
+      if (idx !== -1 && get().currentStationIndex !== idx) {
+        set({ currentStationIndex: idx });
+      }
+    };
+
+    // Priority 2 (when no ?station= URL param): immediately restore previously selected station.
+    const savedStation =
+      autoSelectFirst && !get().initialStationId && !get().currentStation
+        ? getLastSelectedStation()
+        : null;
+    if (savedStation) {
+      get().selectStation(savedStation, 0, { persist: false });
+    }
+
+    // Priority 3 (first-time visitor): detect approximate location via headers/timezone/locale.
+    const locationPromise: Promise<ApproxLocation> | null =
+      autoSelectFirst && !get().initialStationId && !savedStation
+        ? getApproximateLocation()
+        : null;
+
     const cachedStations = await getCachedStations();
     if (cachedStations) {
       console.log(
@@ -86,62 +115,197 @@ export const createStationSlice: StateCreator<
         isLoadingStations: false,
         allStationsLoaded: true,
       });
-      if (!selectInitialStation(cachedStations) &&
-        autoSelectFirst &&
-        cachedStations.length > 0 &&
-        !get().currentStation
-      ) {
-        get().selectStation(cachedStations[0], 0);
+      if (selectInitialStation(cachedStations)) {
+        return;
+      }
+      if (savedStation) {
+        syncSavedStationIndex(cachedStations);
+        return;
+      }
+      if (autoSelectFirst && cachedStations.length > 0 && !get().currentStation) {
+        const loc = locationPromise ? await locationPromise : null;
+        const match = loc
+          ? findStationForLocation(cachedStations, loc, true)
+          : null;
+        if (!get().currentStation) {
+          if (match) {
+            get().selectStation(match.station, match.index, { persist: false });
+          } else {
+            get().selectStation(cachedStations[0], 0, { persist: false });
+          }
+        }
       }
       return;
     }
 
-    // Only show the main "Loading Map..." screen if it's the very first fetch.
+    // Only show the main "Loading..." overlay if it's the very first fetch.
     if (get().stations.length === 0) {
       set({ isLoadingStations: true, errorFetchingStations: null });
     }
 
+    const FIRST_CHUNK_SIZE = 500;
     const CHUNK_SIZE = 1000;
-    let isFirstChunk = get().stations.length === 0;
-    set({ selectedGenre: "All" });
+    const CONCURRENCY = 6;
+    const MAP_SYNC_INTERVAL = 5000;
+    set({ selectedGenre: "All", selectedMood: null });
+
+    const hasActiveFilter = () => {
+      const { selectedGenre, selectedMood } = get();
+      return (
+        (selectedGenre !== null && selectedGenre !== "All") ||
+        selectedMood !== null
+      );
+    };
+
+    let resolvedLocation: ApproxLocation | null = null;
+    if (locationPromise) {
+      void locationPromise.then((loc) => {
+        resolvedLocation = loc;
+      });
+    }
+
+    const resolveInitialSelection = async (
+      candidates: Station[],
+      isComplete: boolean
+    ) => {
+      const matchedShared = selectInitialStation(candidates);
+      if (matchedShared) return;
+
+      if (savedStation) {
+        syncSavedStationIndex(candidates);
+        return;
+      }
+
+      if (!autoSelectFirst || get().currentStation || candidates.length === 0) {
+        return;
+      }
+      // If a shared ?station= URL was requested, wait for remaining chunks before
+      // falling back so playback doesn't abruptly switch mid-load.
+      if (get().initialStationId && !isComplete) {
+        return;
+      }
+
+      if (locationPromise && !resolvedLocation) {
+        resolvedLocation = await locationPromise;
+      }
+      if (get().currentStation) return;
+
+      const locMatch = resolvedLocation
+        ? findStationForLocation(candidates, resolvedLocation, isComplete)
+        : null;
+      if (locMatch) {
+        get().selectStation(locMatch.station, locMatch.index, { persist: false });
+      } else if (isComplete || !resolvedLocation) {
+        get().selectStation(candidates[0], 0, { persist: false });
+      }
+    };
 
     try {
-      // Loop to fetch stations in chunks until the API returns an empty/small chunk
-      while (true) {
-        const currentOffset = get().stations.length;
-        const chunk = await fetchStations(CHUNK_SIZE, currentOffset);
-
-        // Append the new chunk to the existing station list
-        set((state) => ({
-          stations: [...state.stations, ...chunk],
-          stationsOnMap: [...state.stationsOnMap, ...chunk],
-        }));
-
-        // If this was the very first chunk, update the main loading state and auto-select a station
-        if (isFirstChunk) {
-          set({ isLoadingStations: false });
-          if (autoSelectFirst && chunk.length > 0 && !get().currentStation) {
-            get().selectStation(chunk[0], 0);
-          }
-          isFirstChunk = false;
-        }
-
-        // If the returned chunk is smaller than requested, we've reached the end
-        if (chunk.length < CHUNK_SIZE) {
-          set({ allStationsLoaded: true });
-          console.log(`All stations loaded. Total: ${get().stations.length}`);
-          await setCachedStations(get().stations);
-          if (!selectInitialStation(get().stations) && autoSelectFirst && !get().currentStation) {
-            get().selectStation(get().stations[0], 0);
-          }
-          break;
-        }
-
-        // Small delay to be polite to the API
-        await new Promise((resolve) => setTimeout(resolve, 200));
+      // 1. Fetch the top 500 stations first so the loading overlay clears faster.
+      const firstChunk = await fetchStations(FIRST_CHUNK_SIZE, 0);
+      if (firstChunk.length === 0) {
+        set({
+          isLoadingStations: false,
+          errorFetchingStations: "No stations available right now. Please try again.",
+        });
+        return;
       }
+      const singleChunkDone = firstChunk.length < FIRST_CHUNK_SIZE;
+
+      set({
+        stations: firstChunk,
+        stationsOnMap: firstChunk,
+        isLoadingStations: false,
+        allStationsLoaded: singleChunkDone,
+      });
+      await resolveInitialSelection(firstChunk, singleChunkDone);
+
+      if (singleChunkDone) {
+        console.log(`All stations loaded. Total: ${firstChunk.length}`);
+        await setCachedStations(firstChunk);
+        return;
+      }
+
+      // 2. Fetch remaining 1,000-station chunks with a sliding concurrency pool.
+      //    Update `stations` as each chunk finishes so LoadingCounter increments
+      //    smoothly, while batching `stationsOnMap` updates every ~5,000 stations.
+      const chunksByIndex = new Map<number, Station[]>([[0, firstChunk]]);
+      let nextChunkIndex = 1;
+      let endChunkIndex = Infinity;
+      let lastMapSyncCount = firstChunk.length;
+
+      const buildOrderedStations = (maxIndex: number): Station[] => {
+        const ordered: Station[] = [];
+        const indices = Array.from(chunksByIndex.keys())
+          .filter((idx) => idx <= maxIndex)
+          .sort((a, b) => a - b);
+        for (const idx of indices) {
+          const chunk = chunksByIndex.get(idx);
+          if (chunk) ordered.push(...chunk);
+        }
+        return ordered;
+      };
+
+      const worker = async () => {
+        while (true) {
+          const chunkIndex = nextChunkIndex++;
+          if (chunkIndex > endChunkIndex) break;
+
+          const offset = FIRST_CHUNK_SIZE + (chunkIndex - 1) * CHUNK_SIZE;
+          const chunk = await fetchStations(CHUNK_SIZE, offset);
+          if (chunkIndex > endChunkIndex) break;
+
+          if (chunk.length < CHUNK_SIZE) {
+            endChunkIndex = Math.min(endChunkIndex, chunkIndex);
+          }
+
+          if (chunk.length > 0) {
+            chunksByIndex.set(chunkIndex, chunk);
+            const updatedStations = buildOrderedStations(endChunkIndex);
+            const filtered = hasActiveFilter();
+            const shouldSyncMap =
+              !filtered &&
+              updatedStations.length - lastMapSyncCount >= MAP_SYNC_INTERVAL;
+
+            if (shouldSyncMap) {
+              lastMapSyncCount = updatedStations.length;
+            }
+
+            set({
+              stations: updatedStations,
+              ...(shouldSyncMap ? { stationsOnMap: updatedStations } : {}),
+            });
+
+            if (filtered) {
+              applyFilters(get, set);
+            }
+
+            // Check shared station / location match against all loaded stations.
+            void resolveInitialSelection(updatedStations, false);
+          }
+
+          if (chunk.length < CHUNK_SIZE) break;
+        }
+      };
+
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+
+      const finalStations = buildOrderedStations(endChunkIndex);
+      const filtered = hasActiveFilter();
+      set({
+        stations: finalStations,
+        allStationsLoaded: true,
+        ...(filtered ? {} : { stationsOnMap: finalStations }),
+      });
+      if (filtered) {
+        applyFilters(get, set);
+      }
+
+      await resolveInitialSelection(finalStations, true);
+      console.log(`All stations loaded. Total: ${finalStations.length}`);
+      await setCachedStations(finalStations);
     } catch (error) {
-      console.error("Error during incremental fetch:", error);
+      console.warn("Error during incremental fetch:", error);
       set({
         errorFetchingStations: "Failed to fetch stations",
         isLoadingStations: false,
@@ -156,12 +320,14 @@ export const createStationSlice: StateCreator<
   },
 
   setSelectedGenre: (genre: string | null) => {
+    if (get().selectedGenre === genre && get().selectedMood === null) return;
     // Genre and mood are mutually exclusive filters.
     set({ selectedGenre: genre, selectedMood: null });
     get().filterStationsByGenre();
   },
 
   setSelectedMood: (mood: Mood | null) => {
+    if (get().selectedMood === mood) return;
     // Genre and mood are mutually exclusive filters.
     set({ selectedMood: mood, selectedGenre: "All" });
     get().filterStationsByGenre();

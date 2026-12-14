@@ -84,6 +84,9 @@ const MapLibreMap: React.FC = () => {
       );
     }
 
+    // Read the initial theme once so the first style only fetches tiles for the active theme.
+    const initialDark = useAppStore.getState().isDarkMode;
+
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
@@ -114,13 +117,13 @@ const MapLibreMap: React.FC = () => {
               id: "carto-light-layer",
               type: "raster",
               source: "carto-light",
-              layout: { visibility: "visible" },
+              layout: { visibility: initialDark ? "none" : "visible" },
             },
             {
               id: "carto-dark-layer",
               type: "raster",
               source: "carto-dark",
-              layout: { visibility: "none" },
+              layout: { visibility: initialDark ? "visible" : "none" },
             },
             {
               id: "stations-layer",
@@ -132,11 +135,11 @@ const MapLibreMap: React.FC = () => {
                   ["linear"],
                   ["zoom"],
                   4, 4,
-                  8, 8
+                  8, 8,
                 ],
-                "circle-color": "#000000",
+                "circle-color": initialDark ? "#e4e4e7" : "#52525b",
                 "circle-stroke-width": 1,
-                "circle-stroke-color": "#FFFFFF",
+                "circle-stroke-color": initialDark ? "#252525" : "#FFFFFF",
               },
             },
           ],
@@ -155,16 +158,26 @@ const MapLibreMap: React.FC = () => {
 
       mapRef.current = map;
 
-      map.on('load', () => {
-        mapRef.current = map;
+      // Mark ready on style.load (instead of waiting for all raster tiles in `load`)
+      // so station GeoJSON data and flyTo can run immediately.
+      const onStyleReady = () => {
         setMapLoaded(true);
-      });
+      };
+      if (map.isStyleLoaded()) {
+        onStyleReady();
+      } else {
+        map.once('style.load', onStyleReady);
+      }
 
     } catch (e) {
       console.error("MapLibreMap: Error in constructor:", e);
     }
 
     return () => {
+      if (activeStationMarkerRef.current) {
+        activeStationMarkerRef.current.remove();
+        activeStationMarkerRef.current = null;
+      }
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
@@ -182,7 +195,7 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "visible");
 
       if (map.getLayer("stations-layer")) {
-        map.setPaintProperty("stations-layer", "circle-color", "#FFFFFF");
+        map.setPaintProperty("stations-layer", "circle-color", "#e4e4e7");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#252525");
       }
     } else {
@@ -190,7 +203,7 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "none");
 
       if (map.getLayer("stations-layer")) {
-        map.setPaintProperty("stations-layer", "circle-color", "#000000");
+        map.setPaintProperty("stations-layer", "circle-color", "#52525b");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#FFFFFF");
       }
     }
@@ -213,7 +226,7 @@ const MapLibreMap: React.FC = () => {
     if (!mapLoaded || !mapRef.current) return;
     const map = mapRef.current;
 
-    const onMouseEnter = (e: maplibregl.MapLayerMouseEvent) => {
+    const onMouseMove = (e: maplibregl.MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = 'pointer';
       if (e.features && e.features.length > 0) {
         const feature = e.features[0];
@@ -232,6 +245,7 @@ const MapLibreMap: React.FC = () => {
     };
 
     const onClick = (e: maplibregl.MapLayerMouseEvent) => {
+      setHoverInfo(null);
       if (e.features && e.features.length > 0) {
         const feature = e.features[0];
         const station = feature.properties as unknown as StationPreview;
@@ -242,19 +256,24 @@ const MapLibreMap: React.FC = () => {
 
         if (realStation) {
           selectStation(realStation, stationIndex);
-          setTimeout(() => play().catch(console.error), 100);
+          play().catch(console.warn);
         }
       }
     };
 
-    map.on('mouseenter', 'stations-layer', onMouseEnter);
+    const canvas = map.getCanvas();
+    map.on('mousemove', 'stations-layer', onMouseMove);
     map.on('mouseleave', 'stations-layer', onMouseLeave);
     map.on('click', 'stations-layer', onClick);
+    map.on('movestart', onMouseLeave);
+    canvas.addEventListener('mouseleave', onMouseLeave);
 
     return () => {
-      map.off('mouseenter', 'stations-layer', onMouseEnter);
+      map.off('mousemove', 'stations-layer', onMouseMove);
       map.off('mouseleave', 'stations-layer', onMouseLeave);
       map.off('click', 'stations-layer', onClick);
+      map.off('movestart', onMouseLeave);
+      canvas.removeEventListener('mouseleave', onMouseLeave);
     };
   }, [mapLoaded, selectStation, play]);
 
@@ -276,43 +295,42 @@ const MapLibreMap: React.FC = () => {
         essential: true
       });
 
-      // Active Marker
       if (activeStationMarkerRef.current) {
-        activeStationMarkerRef.current.remove();
+        activeStationMarkerRef.current.setLngLat(coords);
+      } else {
+        // DOM Structure for Active Marker:
+        // 1. Container (Root): Created by us, passed to MapLibre. 0x0 size, relative.
+        //    MapLibre positions this element at the coordinate (transform: translate(...)).
+        const container = document.createElement('div');
+        container.style.width = '0px';
+        container.style.height = '0px';
+        container.style.position = 'relative';
+
+        // 2. Positioner: Absolute, centered within the Container.
+        //    We use this to center the marker visually (-50%, -50%).
+        //    We do this here instead of in the visual element to avoid conflict with CSS animations (scale).
+        const positioner = document.createElement('div');
+        positioner.style.position = 'absolute';
+        positioner.style.left = '0';
+        positioner.style.top = '0';
+        positioner.style.transform = 'translate(-50%, -50%)';
+
+        // 3. Visual: The actual visible marker element.
+        //    It has the class .station-marker-active (green dot, pulse animation).
+        //    The animation uses `transform: scale(...)`, which is why we need the separate positioner.
+        const visual = document.createElement('div');
+        visual.className = 'station-marker-active';
+
+        positioner.appendChild(visual);
+        container.appendChild(positioner);
+
+        activeStationMarkerRef.current = new maplibregl.Marker({
+          element: container,
+          anchor: 'center' // MapLibre centers the container at the coordinate
+        })
+          .setLngLat(coords)
+          .addTo(map);
       }
-
-      // DOM Structure for Active Marker:
-      // 1. Container (Root): Created by us, passed to MapLibre. 0x0 size, relative.
-      //    MapLibre positions this element at the coordinate (transform: translate(...)).
-      const container = document.createElement('div');
-      container.style.width = '0px';
-      container.style.height = '0px';
-      container.style.position = 'relative';
-
-      // 2. Positioner: Absolute, centered within the Container.
-      //    We use this to center the marker visually (-50%, -50%).
-      //    We do this here instead of in the visual element to avoid conflict with CSS animations (scale).
-      const positioner = document.createElement('div');
-      positioner.style.position = 'absolute';
-      positioner.style.left = '0';
-      positioner.style.top = '0';
-      positioner.style.transform = 'translate(-50%, -50%)';
-
-      // 3. Visual: The actual visible marker element.
-      //    It has the class .station-marker-active (green dot, pulse animation).
-      //    The animation uses `transform: scale(...)`, which is why we need the separate positioner.
-      const visual = document.createElement('div');
-      visual.className = 'station-marker-active';
-
-      positioner.appendChild(visual);
-      container.appendChild(positioner);
-
-      activeStationMarkerRef.current = new maplibregl.Marker({
-        element: container,
-        anchor: 'center' // MapLibre centers the container at the coordinate
-      })
-        .setLngLat(coords)
-        .addTo(map);
 
     } else {
       if (activeStationMarkerRef.current) {

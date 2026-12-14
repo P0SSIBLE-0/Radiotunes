@@ -1,20 +1,17 @@
 import { motion } from "motion/react";
 import { VolumeX, Volume1, Volume2 } from "lucide-react";
 import { useState } from "react";
-import { Howl } from "howler";
 
 interface VolumeProps {
-  currentSound: Howl | null;
   setVolume: (volume: number) => void;
   /** Store volume in the 0–1 range. Used to initialize the slider. */
   volume: number;
 }
-const Volume = ({ currentSound, setVolume, volume }: VolumeProps) => {
+const Volume = ({ setVolume, volume }: VolumeProps) => {
   const [showVolumeControl, setShowVolumeControl] = useState(false);
   // Slider scale is 0–10; store scale is 0–1.
   const [currentVolume, setCurrentVolume] = useState(() => Math.round(volume * 10));
   const handleVolumeChange = (newVolume: number) => {
-    if (!currentSound) return;
     const sliderValue = Math.max(0, Math.min(10, newVolume));
     setCurrentVolume(sliderValue);
     setVolume(sliderValue / 10);
