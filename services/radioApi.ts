@@ -1,19 +1,9 @@
 import type { Station } from "@/types/radio.t";
-import { type Station as RadioApiStation } from 'radio-browser-api';
 
 // Define a local Tag type as it's not exported from the library
 type Tag = {
   name: string;
   stationcount: number;
-};
-
-// The library sometimes returns tag/language lists in mixed shapes;
-// normalize to a clean lowercase string array.
-const toTagList = (value: unknown): string[] => {
-  const list = Array.isArray(value) ? value : String(value ?? "").split(",");
-  return list
-    .map((t) => String(t).trim().toLowerCase())
-    .filter(Boolean);
 };
 
 // Shared fetch boilerplate: throws on HTTP errors, parses JSON.
@@ -25,47 +15,22 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-
-// Helper function to map API station to our app's Station interface
-const mapApiStation = (s: RadioApiStation): Station => ({
-  changeuuid: s.changeId,
-  stationuuid: s.id,
-  name: s.name,
-  url: s.url,
-  url_resolved: s.urlResolved,
-  homepage: s.homepage,
-  favicon: s.favicon,
-  tags: toTagList(s.tags),
-  country: s.country,
-  countrycode: s.countryCode,
-  state: s.state,
-  language: toTagList(s.language),
-  votes: s.votes,
-  codec: s.codec,
-  bitrate: s.bitrate,
-  hls: s.hls,
-  lastcheckok: s.lastCheckOk,
-  clickcount: s.clickCount,
-  geo_lat: s.geoLat,
-  geo_long: s.geoLong,
-});
-
 export async function fetchStations(
   limit: number = 500,
   offset: number = 0
 ): Promise<Station[]> {
   try {
-    const stationsFromServer = await fetchJson<RadioApiStation[]>(
+    const stations = await fetchJson<Station[]>(
       `/api/radio/stations?limit=${limit}&offset=${offset}`
     );
 
-    if (stationsFromServer.length === 0) {
+    if (stations.length === 0) {
       console.warn(
         "No stations returned from API for this chunk. This may be the end of the list."
       );
     }
 
-    return stationsFromServer.map(mapApiStation);
+    return stations;
   } catch (error: unknown) {
     console.error("Error fetching stations:", error);
     throw new Error(`Failed to fetch stations: ${error instanceof Error ? error.message : String(error)}`);
@@ -129,12 +94,12 @@ export const searchStations = async (query: string): Promise<Station[]> => {
 
   console.log(`Searching stations for: "${query}"`);
   try {
-    const stations = await fetchJson<RadioApiStation[]>(
+    const stations = await fetchJson<Station[]>(
       `/api/radio/search?query=${encodeURIComponent(query)}`
     );
 
     console.log(`Found ${stations.length} stations for query: "${query}"`);
-    return stations.map(mapApiStation);
+    return stations;
   } catch (error) {
     console.error("Error searching stations:", error);
     throw new Error("Failed to search stations");

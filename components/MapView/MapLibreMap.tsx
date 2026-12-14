@@ -84,6 +84,9 @@ const MapLibreMap: React.FC = () => {
       );
     }
 
+    // Read the initial theme once so the first style only fetches tiles for the active theme.
+    const initialDark = useAppStore.getState().isDarkMode;
+
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
@@ -107,6 +110,9 @@ const MapLibreMap: React.FC = () => {
                 type: "FeatureCollection",
                 features: [],
               },
+              cluster: true,
+              clusterMaxZoom: 11,
+              clusterRadius: 45,
             },
           },
           layers: [
@@ -114,29 +120,65 @@ const MapLibreMap: React.FC = () => {
               id: "carto-light-layer",
               type: "raster",
               source: "carto-light",
-              layout: { visibility: "visible" },
+              layout: { visibility: initialDark ? "none" : "visible" },
             },
             {
               id: "carto-dark-layer",
               type: "raster",
               source: "carto-dark",
-              layout: { visibility: "none" },
+              layout: { visibility: initialDark ? "visible" : "none" },
+            },
+            {
+              id: "clusters-halo",
+              type: "circle",
+              source: "stations",
+              filter: ["has", "point_count"],
+              paint: {
+                "circle-color": initialDark ? "#38bdf8" : "#2563eb",
+                "circle-opacity": 0.22,
+                "circle-radius": [
+                  "step",
+                  ["get", "point_count"],
+                  18,
+                  25, 24,
+                  150, 30,
+                ],
+              },
+            },
+            {
+              id: "clusters",
+              type: "circle",
+              source: "stations",
+              filter: ["has", "point_count"],
+              paint: {
+                "circle-color": initialDark ? "#e2e8f0" : "#1e293b",
+                "circle-stroke-width": 2,
+                "circle-stroke-color": initialDark ? "#0f172a" : "#ffffff",
+                "circle-radius": [
+                  "step",
+                  ["get", "point_count"],
+                  10,
+                  25, 14,
+                  150, 18,
+                ],
+              },
             },
             {
               id: "stations-layer",
               type: "circle",
               source: "stations",
+              filter: ["!", ["has", "point_count"]],
               paint: {
                 "circle-radius": [
                   "interpolate",
                   ["linear"],
                   ["zoom"],
                   4, 4,
-                  8, 8
+                  8, 8,
                 ],
-                "circle-color": "#000000",
+                "circle-color": initialDark ? "#FFFFFF" : "#000000",
                 "circle-stroke-width": 1,
-                "circle-stroke-color": "#FFFFFF",
+                "circle-stroke-color": initialDark ? "#252525" : "#FFFFFF",
               },
             },
           ],
@@ -155,16 +197,26 @@ const MapLibreMap: React.FC = () => {
 
       mapRef.current = map;
 
-      map.on('load', () => {
-        mapRef.current = map;
+      // Mark ready on style.load (instead of waiting for all raster tiles in `load`)
+      // so station GeoJSON data and flyTo can run immediately.
+      const onStyleReady = () => {
         setMapLoaded(true);
-      });
+      };
+      if (map.isStyleLoaded()) {
+        onStyleReady();
+      } else {
+        map.once('style.load', onStyleReady);
+      }
 
     } catch (e) {
       console.error("MapLibreMap: Error in constructor:", e);
     }
 
     return () => {
+      if (activeStationMarkerRef.current) {
+        activeStationMarkerRef.current.remove();
+        activeStationMarkerRef.current = null;
+      }
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
@@ -172,7 +224,7 @@ const MapLibreMap: React.FC = () => {
     };
   }, []);
 
-  // Handle Theme Changes (Basemap toggling and Station Colors)
+  // Handle Theme Changes (Basemap toggling and Station/Cluster Colors)
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     const map = mapRef.current;
@@ -181,6 +233,13 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-light-layer")) map.setLayoutProperty("carto-light-layer", "visibility", "none");
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "visible");
 
+      if (map.getLayer("clusters-halo")) {
+        map.setPaintProperty("clusters-halo", "circle-color", "#38bdf8");
+      }
+      if (map.getLayer("clusters")) {
+        map.setPaintProperty("clusters", "circle-color", "#e2e8f0");
+        map.setPaintProperty("clusters", "circle-stroke-color", "#0f172a");
+      }
       if (map.getLayer("stations-layer")) {
         map.setPaintProperty("stations-layer", "circle-color", "#FFFFFF");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#252525");
@@ -189,6 +248,13 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-light-layer")) map.setLayoutProperty("carto-light-layer", "visibility", "visible");
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "none");
 
+      if (map.getLayer("clusters-halo")) {
+        map.setPaintProperty("clusters-halo", "circle-color", "#2563eb");
+      }
+      if (map.getLayer("clusters")) {
+        map.setPaintProperty("clusters", "circle-color", "#1e293b");
+        map.setPaintProperty("clusters", "circle-stroke-color", "#ffffff");
+      }
       if (map.getLayer("stations-layer")) {
         map.setPaintProperty("stations-layer", "circle-color", "#000000");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#FFFFFF");
@@ -208,7 +274,7 @@ const MapLibreMap: React.FC = () => {
     });
   }, [stationFeatures, mapLoaded]);
 
-  // Handle Interactions (Hover, Click)
+  // Handle Interactions (Hover, Click on Stations & Clusters)
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     const map = mapRef.current;
@@ -247,14 +313,45 @@ const MapLibreMap: React.FC = () => {
       }
     };
 
+    const onClusterMouseEnter = () => {
+      map.getCanvas().style.cursor = 'pointer';
+      setHoverInfo(null);
+    };
+
+    const onClusterMouseLeave = () => {
+      map.getCanvas().style.cursor = '';
+    };
+
+    const onClusterClick = async (e: maplibregl.MapLayerMouseEvent) => {
+      const feature = e.features?.[0];
+      if (!feature) return;
+      const clusterId = feature.properties?.cluster_id as number | undefined;
+      if (clusterId == null) return;
+      const source = map.getSource("stations") as maplibregl.GeoJSONSource | undefined;
+      if (!source) return;
+      try {
+        const zoom = await source.getClusterExpansionZoom(clusterId);
+        const coordinates = (feature.geometry as GeoJSON.Point).coordinates as [number, number];
+        map.easeTo({ center: coordinates, zoom });
+      } catch (err) {
+        console.error("MapLibreMap: Failed to expand cluster:", err);
+      }
+    };
+
     map.on('mouseenter', 'stations-layer', onMouseEnter);
     map.on('mouseleave', 'stations-layer', onMouseLeave);
     map.on('click', 'stations-layer', onClick);
+    map.on('mouseenter', 'clusters', onClusterMouseEnter);
+    map.on('mouseleave', 'clusters', onClusterMouseLeave);
+    map.on('click', 'clusters', onClusterClick);
 
     return () => {
       map.off('mouseenter', 'stations-layer', onMouseEnter);
       map.off('mouseleave', 'stations-layer', onMouseLeave);
       map.off('click', 'stations-layer', onClick);
+      map.off('mouseenter', 'clusters', onClusterMouseEnter);
+      map.off('mouseleave', 'clusters', onClusterMouseLeave);
+      map.off('click', 'clusters', onClusterClick);
     };
   }, [mapLoaded, selectStation, play]);
 
@@ -276,43 +373,42 @@ const MapLibreMap: React.FC = () => {
         essential: true
       });
 
-      // Active Marker
       if (activeStationMarkerRef.current) {
-        activeStationMarkerRef.current.remove();
+        activeStationMarkerRef.current.setLngLat(coords);
+      } else {
+        // DOM Structure for Active Marker:
+        // 1. Container (Root): Created by us, passed to MapLibre. 0x0 size, relative.
+        //    MapLibre positions this element at the coordinate (transform: translate(...)).
+        const container = document.createElement('div');
+        container.style.width = '0px';
+        container.style.height = '0px';
+        container.style.position = 'relative';
+
+        // 2. Positioner: Absolute, centered within the Container.
+        //    We use this to center the marker visually (-50%, -50%).
+        //    We do this here instead of in the visual element to avoid conflict with CSS animations (scale).
+        const positioner = document.createElement('div');
+        positioner.style.position = 'absolute';
+        positioner.style.left = '0';
+        positioner.style.top = '0';
+        positioner.style.transform = 'translate(-50%, -50%)';
+
+        // 3. Visual: The actual visible marker element.
+        //    It has the class .station-marker-active (green dot, pulse animation).
+        //    The animation uses `transform: scale(...)`, which is why we need the separate positioner.
+        const visual = document.createElement('div');
+        visual.className = 'station-marker-active';
+
+        positioner.appendChild(visual);
+        container.appendChild(positioner);
+
+        activeStationMarkerRef.current = new maplibregl.Marker({
+          element: container,
+          anchor: 'center' // MapLibre centers the container at the coordinate
+        })
+          .setLngLat(coords)
+          .addTo(map);
       }
-
-      // DOM Structure for Active Marker:
-      // 1. Container (Root): Created by us, passed to MapLibre. 0x0 size, relative.
-      //    MapLibre positions this element at the coordinate (transform: translate(...)).
-      const container = document.createElement('div');
-      container.style.width = '0px';
-      container.style.height = '0px';
-      container.style.position = 'relative';
-
-      // 2. Positioner: Absolute, centered within the Container.
-      //    We use this to center the marker visually (-50%, -50%).
-      //    We do this here instead of in the visual element to avoid conflict with CSS animations (scale).
-      const positioner = document.createElement('div');
-      positioner.style.position = 'absolute';
-      positioner.style.left = '0';
-      positioner.style.top = '0';
-      positioner.style.transform = 'translate(-50%, -50%)';
-
-      // 3. Visual: The actual visible marker element.
-      //    It has the class .station-marker-active (green dot, pulse animation).
-      //    The animation uses `transform: scale(...)`, which is why we need the separate positioner.
-      const visual = document.createElement('div');
-      visual.className = 'station-marker-active';
-
-      positioner.appendChild(visual);
-      container.appendChild(positioner);
-
-      activeStationMarkerRef.current = new maplibregl.Marker({
-        element: container,
-        anchor: 'center' // MapLibre centers the container at the coordinate
-      })
-        .setLngLat(coords)
-        .addTo(map);
 
     } else {
       if (activeStationMarkerRef.current) {

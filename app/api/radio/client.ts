@@ -18,20 +18,33 @@ interface ServerInfo {
 
 let cachedBaseUrls: string[] | null = null;
 
-const withTimeout = <T>(promise: Promise<T>, label: string): Promise<T> =>
-  Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error(`${label} timed out after ${ATTEMPT_TIMEOUT_MS}ms`)),
-        ATTEMPT_TIMEOUT_MS
-      )
-    ),
-  ]);
+async function runWithTimeout<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  label: string
+): Promise<T> {
+  const controller = new AbortController();
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`${label} timed out after ${ATTEMPT_TIMEOUT_MS}ms`));
+    }, ATTEMPT_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([fn(controller.signal), timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+}
 
 async function fetchServerList(bootstrapBaseUrl: string): Promise<string[]> {
-  const response = await withTimeout(
-    fetch(`${bootstrapBaseUrl}/json/servers`, { next: { revalidate: 3600 } }),
+  const response = await runWithTimeout(
+    (signal) =>
+      fetch(`${bootstrapBaseUrl}/json/servers`, {
+        signal,
+        next: { revalidate: 3600 },
+      }),
     `Server list from ${bootstrapBaseUrl}`
   );
   if (!response.ok) {
@@ -67,15 +80,18 @@ export async function getRadioBaseUrls(): Promise<string[]> {
 // Runs fn against live mirrors in order, failing over to the next mirror
 // on error. Fixes hardcoded-mirror outages (e.g. DNS ENOTFOUND).
 export async function withRadioApi<T>(
-  fn: (api: RadioBrowserApi) => Promise<T>
+  fn: (api: RadioBrowserApi, fetchConfig: RequestInit) => Promise<T>
 ): Promise<T> {
   const baseUrls = await getRadioBaseUrls();
   let lastError: unknown = null;
+  const api = new RadioBrowserApi(APP_NAME);
   for (const baseUrl of baseUrls) {
     try {
-      const api = new RadioBrowserApi(APP_NAME);
       api.setBaseUrl(baseUrl);
-      return await withTimeout(fn(api), `Radio API call to ${baseUrl}`);
+      return await runWithTimeout(
+        (signal) => fn(api, { signal }),
+        `Radio API call to ${baseUrl}`
+      );
     } catch (error) {
       lastError = error;
       console.warn(`Radio API mirror failed (${baseUrl}), trying next...`);

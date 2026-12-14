@@ -2,15 +2,21 @@
 import { get, set, del } from 'idb-keyval';
 import type { Station } from '../types/radio.t';
 
-// Define constants for keys and cache duration for clarity and easy modification.
-const STATIONS_KEY = 'stations-data';
-const TIMESTAMP_KEY = 'stations-timestamp';
+const CACHE_KEY = 'stations-cache-v2';
+const LEGACY_STATIONS_KEY = 'stations-data';
+const LEGACY_TIMESTAMP_KEY = 'stations-timestamp';
 const CACHE_DURATION = 24 * 60 * 60 * 1000; // 1 day
+
+interface CachedStationsPayload {
+  timestamp: number;
+  stations: Station[];
+}
 
 export const setCachedStations = async (stations: Station[]): Promise<void> => {
   try {
-    await set(STATIONS_KEY, stations);
-    await set(TIMESTAMP_KEY, Date.now());
+    await set(CACHE_KEY, { timestamp: Date.now(), stations } satisfies CachedStationsPayload);
+    // Clean up legacy two-key entries if present so storage stays lean.
+    void Promise.all([del(LEGACY_STATIONS_KEY), del(LEGACY_TIMESTAMP_KEY)]).catch(() => {});
     console.log(`Successfully cached ${stations.length} stations in IndexedDB.`);
   } catch (error) {
     console.error("Error writing to IndexedDB cache:", error);
@@ -19,24 +25,17 @@ export const setCachedStations = async (stations: Station[]): Promise<void> => {
 
 export const getCachedStations = async (): Promise<Station[] | null> => {
   try {
-    const timestamp = await get<number>(TIMESTAMP_KEY);
-
-    if (!timestamp) {
+    const cached = await get<CachedStationsPayload>(CACHE_KEY);
+    if (!cached || !cached.timestamp || !Array.isArray(cached.stations)) {
       return null;
     }
-    if (Date.now() - timestamp > CACHE_DURATION) {
+    if (Date.now() - cached.timestamp > CACHE_DURATION) {
       console.log("IndexedDB cache has expired. Clearing stale data.");
-      // Clean up the expired data.
-      await del(STATIONS_KEY);
-      await del(TIMESTAMP_KEY);
+      await del(CACHE_KEY);
       return null;
     }
     console.log("Found valid cache in IndexedDB.");
-    const stations = await get<Station[]>(STATIONS_KEY);
-    if (!stations) {
-      return null;
-    }
-    return stations;
+    return cached.stations;
   } catch (error) {
     console.error("Error reading from IndexedDB cache:", error);
     return null;

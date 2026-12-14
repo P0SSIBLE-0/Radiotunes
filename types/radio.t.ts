@@ -4,24 +4,13 @@ import { Howl } from 'howler';
 // This is our app's station type, mapped from the API response.
 // It resolves inconsistencies like 'tags' being a string instead of string[].
 export interface Station {
-  changeuuid: string;
   stationuuid: string;
   name: string;
   url: string;
   url_resolved: string;
-  homepage: string;
   favicon: string;
   tags: string[];
   country: string;
-  countrycode: string;
-  state: string;
-  language: string[];
-  votes: number;
-  codec: string;
-  bitrate: number;
-  hls: boolean;
-  lastcheckok: boolean;
-  clickcount: number;
   geo_lat?: number | null;
   geo_long?: number | null;
 }
