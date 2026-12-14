@@ -57,7 +57,7 @@ function App() {
 
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-gray-100">
+    <div className="relative w-screen h-screen overflow-hidden bg-background">
       <Toaster/>
       <MapLibreMap />
       <LoadingCounter />

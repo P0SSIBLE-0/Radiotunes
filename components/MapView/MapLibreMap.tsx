@@ -226,7 +226,7 @@ const MapLibreMap: React.FC = () => {
     if (!mapLoaded || !mapRef.current) return;
     const map = mapRef.current;
 
-    const onMouseEnter = (e: maplibregl.MapLayerMouseEvent) => {
+    const onMouseMove = (e: maplibregl.MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = 'pointer';
       if (e.features && e.features.length > 0) {
         const feature = e.features[0];
@@ -245,6 +245,7 @@ const MapLibreMap: React.FC = () => {
     };
 
     const onClick = (e: maplibregl.MapLayerMouseEvent) => {
+      setHoverInfo(null);
       if (e.features && e.features.length > 0) {
         const feature = e.features[0];
         const station = feature.properties as unknown as StationPreview;
@@ -260,14 +261,16 @@ const MapLibreMap: React.FC = () => {
       }
     };
 
-    map.on('mouseenter', 'stations-layer', onMouseEnter);
+    map.on('mousemove', 'stations-layer', onMouseMove);
     map.on('mouseleave', 'stations-layer', onMouseLeave);
     map.on('click', 'stations-layer', onClick);
+    map.on('movestart', onMouseLeave);
 
     return () => {
-      map.off('mouseenter', 'stations-layer', onMouseEnter);
+      map.off('mousemove', 'stations-layer', onMouseMove);
       map.off('mouseleave', 'stations-layer', onMouseLeave);
       map.off('click', 'stations-layer', onClick);
+      map.off('movestart', onMouseLeave);
     };
   }, [mapLoaded, selectStation, play]);
 

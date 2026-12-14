@@ -23,8 +23,9 @@ const applyFilters = (get: SliceGet, set: SliceSet) => {
 
   let filtered = stations;
   if (selectedGenre === "Favorites") {
+    const favoriteSet = new Set(favoriteStationIds);
     filtered = filtered.filter((station) =>
-      favoriteStationIds.includes(station.stationuuid)
+      favoriteSet.has(station.stationuuid)
     );
   } else if (selectedGenre && selectedGenre !== "All") {
     const genreToFilter = selectedGenre.toLowerCase();
@@ -239,12 +240,14 @@ export const createStationSlice: StateCreator<
   },
 
   setSelectedGenre: (genre: string | null) => {
+    if (get().selectedGenre === genre && get().selectedMood === null) return;
     // Genre and mood are mutually exclusive filters.
     set({ selectedGenre: genre, selectedMood: null });
     get().filterStationsByGenre();
   },
 
   setSelectedMood: (mood: Mood | null) => {
+    if (get().selectedMood === mood) return;
     // Genre and mood are mutually exclusive filters.
     set({ selectedMood: mood, selectedGenre: "All" });
     get().filterStationsByGenre();

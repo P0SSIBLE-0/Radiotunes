@@ -1,4 +1,4 @@
-import type { Mood, Station } from "@/types/radio.t";
+import { MOODS, type Mood, type Station } from "@/types/radio.t";
 
 // Curated tag keywords per mood. Station tags are matched forgivingly
 // (case/punctuation-insensitive, substring either way), since radio-browser
@@ -19,9 +19,17 @@ export const MOOD_TAG_MAP: Record<Mood, readonly string[]> = {
 
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+const NORMALIZED_MOOD_KEYWORDS: Record<Mood, readonly string[]> = MOODS.reduce(
+  (acc, mood) => {
+    acc[mood] = MOOD_TAG_MAP[mood].map(normalize).filter(Boolean);
+    return acc;
+  },
+  {} as Record<Mood, readonly string[]>
+);
+
 export function stationMatchesMood(station: Station, mood: Mood): boolean {
   if (station.tags.length === 0) return false;
-  const keywords = MOOD_TAG_MAP[mood].map(normalize);
+  const keywords = NORMALIZED_MOOD_KEYWORDS[mood];
   return station.tags.some((tag) => {
     const normalizedTag = normalize(tag);
     if (!normalizedTag) return false;
