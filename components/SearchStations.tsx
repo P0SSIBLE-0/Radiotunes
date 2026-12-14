@@ -173,14 +173,14 @@ const SearchStations: React.FC = () => {
       transition={{ duration: 0.2, ease: "anticipate"}}
       className="relative mx-auto">
         <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none z-10">
-          <Search className="text-secondary" size={20} />
+          <Search className="text-secondary/90" size={18} />
         </div>
         <input
           ref={inputRef}
           type="text"
           name="search-stations"
           id="search-stations"
-          className="block w-full pl-10 pr-9 py-2.5 bg-white dark:bg-zinc-950 border-2 border-gray-300/50 dark:border-zinc-800 rounded-full shadow-md placeholder-zinc-600 focus:border-gray-300 dark:focus:border-zinc-700 focus:outline-none sm:text-sm peer font-semibold"
+          className="block w-full pl-10 pr-9 py-2 bg-white dark:bg-zinc-950 border border-gray-300/50 dark:border-zinc-800 rounded-full shadow-md placeholder-zinc-600 focus:border-gray-300 dark:focus:border-zinc-700 focus:outline-none sm:text-sm peer font-semibold"
           placeholder="Search stations"
           value={searchQuery}
           onChange={(e) => {
