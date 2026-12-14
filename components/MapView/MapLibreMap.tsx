@@ -137,7 +137,7 @@ const MapLibreMap: React.FC = () => {
                   4, 4,
                   8, 8,
                 ],
-                "circle-color": initialDark ? "#FFFFFF" : "#52525b",
+                "circle-color": initialDark ? "#a1a1aa" : "#52525b",
                 "circle-stroke-width": 1,
                 "circle-stroke-color": initialDark ? "#252525" : "#FFFFFF",
               },
@@ -195,7 +195,7 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "visible");
 
       if (map.getLayer("stations-layer")) {
-        map.setPaintProperty("stations-layer", "circle-color", "#FFFFFF");
+        map.setPaintProperty("stations-layer", "circle-color", "#a1a1aa");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#252525");
       }
     } else {
