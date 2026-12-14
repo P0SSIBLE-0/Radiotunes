@@ -100,8 +100,9 @@ export const createStationSlice: StateCreator<
       set({ isLoadingStations: true, errorFetchingStations: null });
     }
 
+    const FIRST_CHUNK_SIZE = 500;
     const CHUNK_SIZE = 1000;
-    const CONCURRENCY = 3;
+    const CONCURRENCY = 6;
     const MAP_SYNC_INTERVAL = 5000;
     set({ selectedGenre: "All", selectedMood: null });
 
@@ -126,9 +127,9 @@ export const createStationSlice: StateCreator<
     };
 
     try {
-      // 1. Fetch the top 1,000 stations first for fast initial render and interaction.
-      const firstChunk = await fetchStations(CHUNK_SIZE, 0);
-      const singleChunkDone = firstChunk.length < CHUNK_SIZE;
+      // 1. Fetch the top 500 stations first so the loading overlay clears faster.
+      const firstChunk = await fetchStations(FIRST_CHUNK_SIZE, 0);
+      const singleChunkDone = firstChunk.length < FIRST_CHUNK_SIZE;
 
       set({
         stations: firstChunk,
@@ -145,9 +146,8 @@ export const createStationSlice: StateCreator<
       }
 
       // 2. Fetch remaining 1,000-station chunks with a sliding concurrency pool.
-      //    Update `stations` as each 1,000-station chunk finishes so LoadingCounter
-      //    increments smoothly, while batching `stationsOnMap` updates every ~5,000
-      //    stations to keep MapLibre re-tiling overhead low.
+      //    Update `stations` as each chunk finishes so LoadingCounter increments
+      //    smoothly, while batching `stationsOnMap` updates every ~5,000 stations.
       const chunksByIndex = new Map<number, Station[]>([[0, firstChunk]]);
       let nextChunkIndex = 1;
       let endChunkIndex = Infinity;
@@ -170,7 +170,8 @@ export const createStationSlice: StateCreator<
           const chunkIndex = nextChunkIndex++;
           if (chunkIndex > endChunkIndex) break;
 
-          const chunk = await fetchStations(CHUNK_SIZE, chunkIndex * CHUNK_SIZE);
+          const offset = FIRST_CHUNK_SIZE + (chunkIndex - 1) * CHUNK_SIZE;
+          const chunk = await fetchStations(CHUNK_SIZE, offset);
           if (chunkIndex > endChunkIndex) break;
 
           if (chunk.length < CHUNK_SIZE) {

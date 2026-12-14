@@ -1,10 +1,10 @@
 import { RadioBrowserApi } from 'radio-browser-api';
 
 const APP_NAME = 'My Radio App';
-const ATTEMPT_TIMEOUT_MS = 15000;
+const ATTEMPT_TIMEOUT_MS = 7000;
 
-// Mirrors used only to bootstrap the live server list. Never used for
-// data directly, so a dead bootstrap entry is harmless (we try the next).
+// Seed immediately with live mirrors so cold starts don't pay an extra
+// /json/servers round-trip before the first station request can start.
 const BOOTSTRAP_BASE_URLS = [
   'https://de1.api.radio-browser.info',
   'https://de2.api.radio-browser.info',
@@ -16,7 +16,9 @@ interface ServerInfo {
   name: string;
 }
 
-let cachedBaseUrls: string[] | null = null;
+let cachedBaseUrls: string[] = [...BOOTSTRAP_BASE_URLS];
+let hasRefreshedServerList = false;
+let refreshPromise: Promise<void> | null = null;
 
 async function runWithTimeout<T>(
   fn: (signal: AbortSignal) => Promise<T>,
@@ -61,20 +63,70 @@ async function fetchServerList(bootstrapBaseUrl: string): Promise<string[]> {
   return baseUrls;
 }
 
-export async function getRadioBaseUrls(): Promise<string[]> {
-  if (!cachedBaseUrls) {
+function refreshServerListInBackground(): void {
+  if (hasRefreshedServerList || refreshPromise) return;
+  refreshPromise = (async () => {
     for (const bootstrap of BOOTSTRAP_BASE_URLS) {
       try {
-        cachedBaseUrls = await fetchServerList(bootstrap);
-        break;
+        const discovered = await fetchServerList(bootstrap);
+        // Merge discovered mirrors while keeping the current preferred head first.
+        const merged = new Set([...cachedBaseUrls, ...discovered]);
+        cachedBaseUrls = Array.from(merged);
+        hasRefreshedServerList = true;
+        return;
       } catch {
         // Try the next bootstrap mirror.
       }
     }
-    // Last resort: talk to the bootstrap mirrors directly.
-    cachedBaseUrls ??= [...BOOTSTRAP_BASE_URLS];
+  })().finally(() => {
+    refreshPromise = null;
+  });
+}
+
+function promoteMirror(baseUrl: string): void {
+  if (cachedBaseUrls[0] === baseUrl) return;
+  cachedBaseUrls = [baseUrl, ...cachedBaseUrls.filter((u) => u !== baseUrl)];
+}
+
+function demoteMirror(baseUrl: string): void {
+  cachedBaseUrls = [...cachedBaseUrls.filter((u) => u !== baseUrl), baseUrl];
+}
+
+export async function getRadioBaseUrls(): Promise<string[]> {
+  refreshServerListInBackground();
+  return [...cachedBaseUrls];
+}
+
+// Lightweight raw JSON fetch against live mirrors with sticky fastest-mirror
+// promotion and fast failover. Avoids radio-browser-api's per-station Date
+// parsing overhead on large station lists.
+export async function fetchRadioJson<T>(pathWithQuery: string): Promise<T> {
+  const baseUrls = await getRadioBaseUrls();
+  let lastError: unknown = null;
+  for (const baseUrl of baseUrls) {
+    try {
+      const data = await runWithTimeout(async (signal) => {
+        const response = await fetch(`${baseUrl}/json/${pathWithQuery}`, {
+          signal,
+          headers: { 'user-agent': APP_NAME },
+        });
+        if (!response.ok) {
+          throw new Error(`Radio API HTTP ${response.status} from ${baseUrl}`);
+        }
+        return (await response.json()) as T;
+      }, `Radio API call to ${baseUrl}`);
+      promoteMirror(baseUrl);
+      return data;
+    } catch (error) {
+      lastError = error;
+      demoteMirror(baseUrl);
+      console.warn(`Radio API mirror failed (${baseUrl}), trying next...`);
+    }
   }
-  return cachedBaseUrls;
+  hasRefreshedServerList = false;
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('All radio API mirrors failed');
 }
 
 // Runs fn against live mirrors in order, failing over to the next mirror
@@ -88,17 +140,19 @@ export async function withRadioApi<T>(
   for (const baseUrl of baseUrls) {
     try {
       api.setBaseUrl(baseUrl);
-      return await runWithTimeout(
+      const result = await runWithTimeout(
         (signal) => fn(api, { signal }),
         `Radio API call to ${baseUrl}`
       );
+      promoteMirror(baseUrl);
+      return result;
     } catch (error) {
       lastError = error;
+      demoteMirror(baseUrl);
       console.warn(`Radio API mirror failed (${baseUrl}), trying next...`);
     }
   }
-  // Force a fresh server list on the next request.
-  cachedBaseUrls = null;
+  hasRefreshedServerList = false;
   throw lastError instanceof Error
     ? lastError
     : new Error('All radio API mirrors failed');
