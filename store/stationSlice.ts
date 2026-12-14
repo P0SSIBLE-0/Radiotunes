@@ -224,7 +224,7 @@ export const createStationSlice: StateCreator<
       console.log(`All stations loaded. Total: ${finalStations.length}`);
       await setCachedStations(finalStations);
     } catch (error) {
-      console.error("Error during incremental fetch:", error);
+      console.warn("Error during incremental fetch:", error);
       set({
         errorFetchingStations: "Failed to fetch stations",
         isLoadingStations: false,

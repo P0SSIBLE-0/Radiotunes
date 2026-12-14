@@ -19,7 +19,7 @@ export const setCachedStations = async (stations: Station[]): Promise<void> => {
     void Promise.all([del(LEGACY_STATIONS_KEY), del(LEGACY_TIMESTAMP_KEY)]).catch(() => {});
     console.log(`Successfully cached ${stations.length} stations in IndexedDB.`);
   } catch (error) {
-    console.error("Error writing to IndexedDB cache:", error);
+    console.warn("Error writing to IndexedDB cache:", error);
   }
 };
 
@@ -37,7 +37,7 @@ export const getCachedStations = async (): Promise<Station[] | null> => {
     console.log("Found valid cache in IndexedDB.");
     return cached.stations;
   } catch (error) {
-    console.error("Error reading from IndexedDB cache:", error);
+    console.warn("Error reading from IndexedDB cache:", error);
     return null;
   }
 };

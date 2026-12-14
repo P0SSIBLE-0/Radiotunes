@@ -5,6 +5,22 @@ import { Howl } from "howler";
 import { recordStationClick } from "@/services/radioApi";
 import { searchStations as searchStationsApi } from "@/services/radioApi";
 
+const formatPlaybackError = (stationName: string, err: unknown): string => {
+  const code = typeof err === "number" ? err : undefined;
+  switch (code) {
+    case 1:
+      return `Playback aborted for "${stationName}".`;
+    case 2:
+      return `Network error while loading "${stationName}".`;
+    case 3:
+      return `Audio format unsupported for "${stationName}".`;
+    case 4:
+      return `"${stationName}" stream is currently unavailable.`;
+    default:
+      return `Couldn't play "${stationName}".`;
+  }
+};
+
 export const createPlayerSlice: StateCreator<
   RadioState,
   [],
@@ -28,7 +44,7 @@ export const createPlayerSlice: StateCreator<
       const stations = await searchStationsApi(query);
       set({ filteredStations: stations, isSearching: false });
     } catch (error) {
-      console.error("Error searching stations:", error);
+      console.warn("Error searching stations:", error);
       set({
         isSearching: false,
       });
@@ -39,26 +55,77 @@ export const createPlayerSlice: StateCreator<
 
   cleanupCurrentSound: () => {
     get().currentSound?.unload();
-    set({ currentSound: null, isPlaying: false });
+    set({
+      currentSound: null,
+      isPlaying: false,
+      isLoading: false,
+      errorFetchingStations: null,
+    });
   },
 
   selectStation: (station, index) => {
     get().cleanupCurrentSound();
+    const sources = Array.from(
+      new Set(
+        [station.url_resolved, station.url].filter(
+          (u): u is string => Boolean(u && u.trim())
+        )
+      )
+    );
+
+    if (sources.length === 0) {
+      set({
+        currentStation: station,
+        currentStationIndex: index,
+        currentSound: null,
+        isLoading: false,
+        isPlaying: false,
+        errorFetchingStations: `"${station.name}" has no playable stream URL.`,
+      });
+      return;
+    }
+
     const newSound = new Howl({
-      src: [station.url_resolved || station.url],
+      src: sources,
       html5: true,
       format: ["mp3", "aac", "ogg", "mpeg"],
       volume: get().volume,
-      onload: () => set({ isLoading: false }),
-      onplay: () => set({ isPlaying: true, isLoading: false }),
-      onpause: () => set({ isPlaying: false }),
-      onstop: () => set({ isPlaying: false }),
+      onload: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isLoading: false });
+      },
+      onplay: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: true, isLoading: false, errorFetchingStations: null });
+      },
+      onpause: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: false });
+      },
+      onstop: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: false, isLoading: false });
+      },
       onloaderror: (_, err) => {
-        console.error("Howler load error for station:", station.name, err);
+        if (get().currentSound !== newSound) return;
+        console.warn(`Howler load error for station "${station.name}":`, err);
+        newSound.unload();
         set({
+          currentSound: null,
           isLoading: false,
           isPlaying: false,
-          errorFetchingStations: "Failed to load station",
+          errorFetchingStations: formatPlaybackError(station.name, err),
+        });
+      },
+      onplayerror: (_, err) => {
+        if (get().currentSound !== newSound) return;
+        console.warn(`Howler play error for station "${station.name}":`, err);
+        newSound.unload();
+        set({
+          currentSound: null,
+          isLoading: false,
+          isPlaying: false,
+          errorFetchingStations: formatPlaybackError(station.name, err),
         });
       },
     });
@@ -66,6 +133,7 @@ export const createPlayerSlice: StateCreator<
       currentStation: station,
       currentStationIndex: index,
       currentSound: newSound,
+      errorFetchingStations: null,
     });
     recordStationClick(station.stationuuid);
   },
@@ -75,10 +143,21 @@ export const createPlayerSlice: StateCreator<
   },
 
   play: async () => {
-    if (!get().currentSound) return;
-    set({ isLoading: true , errorFetchingStations:null});
-    await get().currentSound?.play();
-    
+    let sound = get().currentSound;
+    if (!sound) {
+      const { currentStation, currentStationIndex } = get();
+      if (!currentStation || currentStationIndex === null) return;
+      get().selectStation(currentStation, currentStationIndex);
+      sound = get().currentSound;
+      if (!sound) return;
+    }
+    set({ isLoading: true, errorFetchingStations: null });
+    try {
+      sound.play();
+    } catch (err) {
+      console.warn("Unable to start playback:", err);
+      set({ isLoading: false, isPlaying: false });
+    }
   },
 
   pause: () => {
@@ -99,8 +178,7 @@ export const createPlayerSlice: StateCreator<
     if (stations.length > 0 && currentStationIndex !== null) {
       const nextIndex = (currentStationIndex + 1) % stations.length;
       get().selectStation(stations[nextIndex], nextIndex);
-      setTimeout(() => get().play(), 100);
-      set({ errorFetchingStations: null });
+      get().play().catch(console.warn);
     }
   },
 
@@ -115,6 +193,6 @@ export const createPlayerSlice: StateCreator<
       stationsOnMap[randomIndex].stationuuid === currentStation?.stationuuid
     );
     get().selectStation(stationsOnMap[randomIndex], randomIndex);
-    setTimeout(() => get().play(), 100);
+    get().play().catch(console.warn);
   },
 });

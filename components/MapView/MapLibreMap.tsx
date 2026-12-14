@@ -255,7 +255,7 @@ const MapLibreMap: React.FC = () => {
 
         if (realStation) {
           selectStation(realStation, stationIndex);
-          setTimeout(() => play().catch(console.error), 100);
+          play().catch(console.warn);
         }
       }
     };

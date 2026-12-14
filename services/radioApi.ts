@@ -32,7 +32,7 @@ export async function fetchStations(
 
     return stations;
   } catch (error: unknown) {
-    console.error("Error fetching stations:", error);
+    console.warn("Error fetching stations:", error);
     throw new Error(`Failed to fetch stations: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -56,7 +56,7 @@ export async function recordStationClick(stationUuid: string): Promise<void> {
     const result = await response.json();
     console.log(`Successfully recorded click for station ${stationUuid}: ${result.message}`);
   } catch (error) {
-    console.error(`Exception recording click for station ${stationUuid}:`, error);
+    console.warn(`Failed to record click for station ${stationUuid}:`, error);
   }
 }
 
@@ -82,7 +82,7 @@ export const fetchGenres = async (): Promise<string[]> => {
     console.log(`Found and cleaned ${genres.length} top genres.`);
     return genres;
   } catch (error) {
-    console.error("Error fetching genres:", error);
+    console.warn("Error fetching genres:", error);
     return [];
   }
 };
@@ -101,7 +101,7 @@ export const searchStations = async (query: string): Promise<Station[]> => {
     console.log(`Found ${stations.length} stations for query: "${query}"`);
     return stations;
   } catch (error) {
-    console.error("Error searching stations:", error);
+    console.warn("Error searching stations:", error);
     throw new Error("Failed to search stations");
   }
 };
