@@ -57,7 +57,11 @@ export interface PlayerSlice {
   currentSound: Howl | null;
   errorFetchingStations: string | null;
   volume: number;
-  selectStation: (station: Station, index: number) => void;
+  selectStation: (
+    station: Station,
+    index: number,
+    options?: { persist?: boolean }
+  ) => void;
   play: () => Promise<void>;
   pause: () => void;
   togglePlayPause: () => void;

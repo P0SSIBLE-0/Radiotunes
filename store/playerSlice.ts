@@ -7,7 +7,59 @@ import { recordStationClick } from "@/services/radioApi";
 import { searchStations as searchStationsApi } from "@/services/radioApi";
 
 const MAX_SEARCH_RESULTS = 50;
+const LAST_STATION_KEY = "last_selected_station";
 const isHlsUrl = (url: string): boolean => /\.m3u8(\?|$|#)/i.test(url);
+
+export const getLastSelectedStation = (): Station | null => {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_STATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Station> | null;
+    if (
+      !parsed ||
+      typeof parsed.stationuuid !== "string" ||
+      typeof parsed.name !== "string" ||
+      (!parsed.url_resolved && !parsed.url)
+    ) {
+      return null;
+    }
+    return {
+      stationuuid: parsed.stationuuid,
+      name: parsed.name,
+      url: parsed.url ?? "",
+      url_resolved: parsed.url_resolved ?? "",
+      favicon: parsed.favicon ?? "",
+      tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+      country: parsed.country ?? "",
+      geo_lat: parsed.geo_lat ?? null,
+      geo_long: parsed.geo_long ?? null,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const saveLastSelectedStation = (station: Station): void => {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LAST_STATION_KEY, JSON.stringify(station));
+  } catch {
+    // Ignore storage quota / private browsing errors.
+  }
+};
+
+const clearLastSelectedStationIfMatch = (stationUuid: string): void => {
+  if (typeof window === "undefined") return;
+  try {
+    const saved = getLastSelectedStation();
+    if (saved?.stationuuid === stationUuid) {
+      window.localStorage.removeItem(LAST_STATION_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+};
 
 let latestSearchToken = 0;
 
@@ -160,10 +212,12 @@ export const createPlayerSlice: StateCreator<
       // Clear before falling back so if the fallback station also fails, we don't loop.
       lastWorkingStation = null;
       revertedDuringSelect = true;
+      saveLastSelectedStation(fallback.station);
       selectStationInternal(fallback.station, fallback.index, {
         isFallback: true,
         preserveError: true,
         skipRecordClick: true,
+        persist: false,
       });
       set({
         errorFetchingStations: `${truncateName(failedStation.name)} unavailable · back to ${truncateName(fallback.station.name)}`,
@@ -173,6 +227,8 @@ export const createPlayerSlice: StateCreator<
       }
       return;
     }
+
+    clearLastSelectedStationIfMatch(failedStation.stationuuid);
 
     set({
       currentSound: null,
@@ -185,7 +241,12 @@ export const createPlayerSlice: StateCreator<
   const selectStationInternal = (
     station: Station,
     index: number,
-    options?: { isFallback?: boolean; preserveError?: boolean; skipRecordClick?: boolean }
+    options?: {
+      isFallback?: boolean;
+      preserveError?: boolean;
+      skipRecordClick?: boolean;
+      persist?: boolean;
+    }
   ) => {
     const prevStation = get().currentStation;
     const prevIndex = get().currentStationIndex;
@@ -205,6 +266,9 @@ export const createPlayerSlice: StateCreator<
     playbackRequestedForCurrent = false;
     if (!options?.isFallback) {
       revertedDuringSelect = false;
+    }
+    if (options?.persist !== false) {
+      saveLastSelectedStation(station);
     }
     cleanupAudioInternal(options?.preserveError);
 
@@ -473,8 +537,8 @@ export const createPlayerSlice: StateCreator<
     cleanupAudioInternal(false);
   },
 
-  selectStation: (station, index) => {
-    selectStationInternal(station, index);
+  selectStation: (station, index, options) => {
+    selectStationInternal(station, index, { persist: options?.persist });
   },
   setVolume: (volume: number) => {
     set({ volume });
