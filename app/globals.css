@@ -18,12 +18,12 @@
 
 html.dark {
   /* Dark Theme Overrides */
-  --color-background: #111b; /* Dark blue-slate */
-  --color-foreground: #1e293b; /* Lighter dark slate */
-  --color-primary: #e2e8f0; /* Light grey */
-  --color-secondary: #94a3b8; /* Lighter grey */
+  --color-background: #0b0f17; /* Deep obsidian slate */
+  --color-foreground: #141a24; /* Elevated dark slate */
+  --color-primary: #f1f5f9; /* Crisp light slate */
+  --color-secondary: #94a3b8; /* Muted slate */
   --color-accent: #38bdf8; /* Sky blue */
-  --color-border: #334155; /* Darker border */
+  --color-border: #263142; /* Subtle dark border */
 
   /* Inverted Map Marker Colors */
   --color-marker-inner: #ffffff;
@@ -67,4 +67,78 @@ body, html, #root {
 .no-scrollbar {
   -ms-overflow-style: none;  /* IE and Edge */
   scrollbar-width: none;  /* Firefox */
+}
+
+/* Soft horizontal edge fade for scrollable pill strips */
+.scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+}
+
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar-1 {
+  animation: eq-bar 0.85s ease-in-out infinite;
+  transform-origin: bottom;
+}
+.eq-bar-2 {
+  animation: eq-bar 0.65s ease-in-out 0.18s infinite;
+  transform-origin: bottom;
+}
+.eq-bar-3 {
+  animation: eq-bar 0.95s ease-in-out 0.34s infinite;
+  transform-origin: bottom;
+}
+
+@layer components {
+  .glass-surface {
+    background: linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.84) 0%,
+      rgba(248, 250, 252, 0.68) 60%,
+      rgba(241, 245, 249, 0.76) 100%
+    );
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    box-shadow:
+      0 18px 42px -12px rgba(15, 23, 42, 0.18),
+      0 4px 14px -2px rgba(15, 23, 42, 0.08),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+      inset 0 -1px 0 0 rgba(15, 23, 42, 0.04);
+  }
+
+  html.dark .glass-surface {
+    background: linear-gradient(
+      155deg,
+      rgba(26, 32, 43, 0.78) 0%,
+      rgba(16, 20, 28, 0.68) 60%,
+      rgba(11, 15, 22, 0.76) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow:
+      0 24px 52px -12px rgba(0, 0, 0, 0.72),
+      0 8px 18px -4px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+      inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+  }
 }

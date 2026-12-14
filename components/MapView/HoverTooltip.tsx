@@ -70,7 +70,7 @@ const HoverTooltip: React.FC<HoverTooltipProps> = ({ info }) => {
           }}
         >
           <motion.div
-            className="bg-white dark:bg-zinc-900 text-primary flex max-w-xs gap-2 px-3 py-2.5 rounded-lg items-center justify-center font-sans shadow-lg"
+            className="glass-surface text-primary flex max-w-xs gap-2.5 px-3 py-2 rounded-xl items-center justify-center font-sans"
             variants={tooltipVariants}
             initial="hidden"
             animate="visible"

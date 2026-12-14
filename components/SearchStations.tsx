@@ -161,20 +161,21 @@ const SearchStations: React.FC = () => {
 
   return (
     <div ref={containerRef} className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-md">
-      <motion.div 
-      initial={{ width: "250px" }}
-      animate={{ width: isFocused ? "100%" : "200px" }}
-      transition={{ duration: 0.2, ease: "anticipate"}}
-      className="relative mx-auto">
-        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none z-10">
-          <Search className="text-secondary" size={20} />
+      <motion.div
+        initial={false}
+        animate={{ width: isFocused ? "100%" : "216px" }}
+        transition={{ type: "spring", stiffness: 420, damping: 34 }}
+        className="relative mx-auto"
+      >
+        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none z-10">
+          <Search className="text-secondary" size={18} />
         </div>
         <input
           ref={inputRef}
           type="search"
           name="search-stations"
           id="search-stations"
-          className="block w-full pl-10 pr-9 py-2.5 bg-white dark:bg-zinc-950 border-2 border-gray-300/50 dark:border-zinc-800 rounded-full shadow-md placeholder-zinc-600 focus:border-gray-300 dark:focus:border-zinc-700 focus:outline-none sm:text-sm peer font-semibold"
+          className="glass-surface block w-full pl-10 pr-9 py-2.5 rounded-full text-primary placeholder:text-secondary/80 focus:outline-none sm:text-sm font-medium"
           placeholder="Search stations"
           value={searchQuery}
           onChange={(e) => {
@@ -205,12 +206,12 @@ const SearchStations: React.FC = () => {
       {/* Search Results */}
       <AnimatePresence>
         {isFocused && searchQuery && (
-          <motion.div 
-            className="mt-2 w-full bg-white/30 dark:bg-zinc-950/30 backdrop-blur-md rounded-lg shadow-lg overflow-hidden border border-gray-200/50 dark:border-zinc-800"
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.2 }}
+          <motion.div
+            className="glass-surface mt-2 w-full rounded-2xl overflow-hidden"
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ type: "spring", stiffness: 420, damping: 32 }}
           >
             {isSearching ? (
               <motion.div 
