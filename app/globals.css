@@ -18,12 +18,12 @@
 
 html.dark {
   /* Dark Theme Overrides */
-  --color-background: #0b0f17; /* Deep obsidian slate */
-  --color-foreground: #141a24; /* Elevated dark slate */
-  --color-primary: #f1f5f9; /* Crisp light slate */
-  --color-secondary: #94a3b8; /* Muted slate */
+  --color-background: #111b; /* Dark blue-slate */
+  --color-foreground: #1e293b; /* Lighter dark slate */
+  --color-primary: #e2e8f0; /* Light grey */
+  --color-secondary: #94a3b8; /* Lighter grey */
   --color-accent: #38bdf8; /* Sky blue */
-  --color-border: #263142; /* Subtle dark border */
+  --color-border: #334155; /* Darker border */
 
   /* Inverted Map Marker Colors */
   --color-marker-inner: #ffffff;
@@ -67,66 +67,4 @@ body, html, #root {
 .no-scrollbar {
   -ms-overflow-style: none;  /* IE and Edge */
   scrollbar-width: none;  /* Firefox */
-}
-
-/* Soft horizontal edge fade for scrollable pill strips */
-.scroll-fade-x {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 10px,
-    #000 calc(100% - 22px),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 10px,
-    #000 calc(100% - 22px),
-    transparent 100%
-  );
-}
-
-@keyframes eq-bar {
-  0%, 100% {
-    transform: scaleY(0.32);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
-.eq-bar-1 {
-  animation: eq-bar 0.85s ease-in-out infinite;
-  transform-origin: bottom;
-}
-.eq-bar-2 {
-  animation: eq-bar 0.65s ease-in-out 0.18s infinite;
-  transform-origin: bottom;
-}
-.eq-bar-3 {
-  animation: eq-bar 0.95s ease-in-out 0.34s infinite;
-  transform-origin: bottom;
-}
-
-@layer components {
-  .glass-surface {
-    background: rgba(255, 255, 255, 0.78);
-    -webkit-backdrop-filter: blur(26px) saturate(165%);
-    backdrop-filter: blur(26px) saturate(165%);
-    border: 1px solid rgba(15, 23, 42, 0.08);
-    box-shadow:
-      0 12px 32px -8px rgba(15, 23, 42, 0.14),
-      0 2px 8px -2px rgba(15, 23, 42, 0.06),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.75);
-  }
-
-  html.dark .glass-surface {
-    background: rgba(17, 21, 28, 0.76);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    box-shadow:
-      0 20px 44px -10px rgba(0, 0, 0, 0.65),
-      0 4px 12px -2px rgba(0, 0, 0, 0.35),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
-  }
 }
