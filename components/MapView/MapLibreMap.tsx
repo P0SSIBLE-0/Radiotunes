@@ -261,16 +261,19 @@ const MapLibreMap: React.FC = () => {
       }
     };
 
+    const canvas = map.getCanvas();
     map.on('mousemove', 'stations-layer', onMouseMove);
     map.on('mouseleave', 'stations-layer', onMouseLeave);
     map.on('click', 'stations-layer', onClick);
     map.on('movestart', onMouseLeave);
+    canvas.addEventListener('mouseleave', onMouseLeave);
 
     return () => {
       map.off('mousemove', 'stations-layer', onMouseMove);
       map.off('mouseleave', 'stations-layer', onMouseLeave);
       map.off('click', 'stations-layer', onClick);
       map.off('movestart', onMouseLeave);
+      canvas.removeEventListener('mouseleave', onMouseLeave);
     };
   }, [mapLoaded, selectStation, play]);
 

@@ -13,6 +13,7 @@ interface CachedStationsPayload {
 }
 
 export const setCachedStations = async (stations: Station[]): Promise<void> => {
+  if (stations.length === 0) return;
   try {
     await set(CACHE_KEY, { timestamp: Date.now(), stations } satisfies CachedStationsPayload);
     // Clean up legacy two-key entries if present so storage stays lean.
@@ -26,7 +27,12 @@ export const setCachedStations = async (stations: Station[]): Promise<void> => {
 export const getCachedStations = async (): Promise<Station[] | null> => {
   try {
     const cached = await get<CachedStationsPayload>(CACHE_KEY);
-    if (!cached || !cached.timestamp || !Array.isArray(cached.stations)) {
+    if (
+      !cached ||
+      !cached.timestamp ||
+      !Array.isArray(cached.stations) ||
+      cached.stations.length === 0
+    ) {
       return null;
     }
     if (Date.now() - cached.timestamp > CACHE_DURATION) {

@@ -130,6 +130,13 @@ export const createStationSlice: StateCreator<
     try {
       // 1. Fetch the top 500 stations first so the loading overlay clears faster.
       const firstChunk = await fetchStations(FIRST_CHUNK_SIZE, 0);
+      if (firstChunk.length === 0) {
+        set({
+          isLoadingStations: false,
+          errorFetchingStations: "No stations available right now. Please try again.",
+        });
+        return;
+      }
       const singleChunkDone = firstChunk.length < FIRST_CHUNK_SIZE;
 
       set({

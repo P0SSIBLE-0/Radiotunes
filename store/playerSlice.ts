@@ -152,8 +152,8 @@ export const createPlayerSlice: StateCreator<
       return;
     }
 
-    const hlsSource = sources.find(isHlsUrl);
-    if (hlsSource && typeof window !== "undefined") {
+    if (isHlsUrl(sources[0]) && typeof window !== "undefined") {
+      const hlsSource = sources[0];
       const probe = document.createElement("audio");
       const canPlayNatively = Boolean(
         probe.canPlayType("application/vnd.apple.mpegurl")
@@ -207,6 +207,10 @@ export const createPlayerSlice: StateCreator<
               if (token !== hlsSetupToken) return;
               set({ isPlaying: false });
             };
+            const onEnded = () => {
+              if (token !== hlsSetupToken) return;
+              set({ isPlaying: false, isLoading: false });
+            };
             const onAudioError = () => {
               if (token !== hlsSetupToken) return;
               console.warn(`HLS audio error for station "${station.name}"`);
@@ -221,6 +225,7 @@ export const createPlayerSlice: StateCreator<
 
             audio.addEventListener("playing", onPlaying);
             audio.addEventListener("pause", onPause);
+            audio.addEventListener("ended", onEnded);
             audio.addEventListener("error", onAudioError);
 
             hls.on(Hls.Events.ERROR, (_, data) => {
@@ -249,6 +254,7 @@ export const createPlayerSlice: StateCreator<
               destroy: () => {
                 audio.removeEventListener("playing", onPlaying);
                 audio.removeEventListener("pause", onPause);
+                audio.removeEventListener("ended", onEnded);
                 audio.removeEventListener("error", onAudioError);
                 destroy();
               },
@@ -257,7 +263,16 @@ export const createPlayerSlice: StateCreator<
 
             if (pendingHlsAutoPlay) {
               pendingHlsAutoPlay = false;
-              await audio.play();
+              try {
+                await audio.play();
+              } catch (playErr) {
+                if (token !== hlsSetupToken) return;
+                if (playErr instanceof DOMException && playErr.name === "NotAllowedError") {
+                  set({ isLoading: false, isPlaying: false });
+                  return;
+                }
+                throw playErr;
+              }
             }
           } catch (err) {
             if (token !== hlsSetupToken) return;
@@ -278,7 +293,7 @@ export const createPlayerSlice: StateCreator<
     const newSound = new Howl({
       src: sources,
       html5: true,
-      format: ["mp3", "aac", "ogg", "mpeg"],
+      format: ["mp3", "aac", "ogg", "mpeg", "m3u8"],
       volume: get().volume,
       onload: () => {
         if (get().currentSound !== newSound) return;
@@ -293,6 +308,10 @@ export const createPlayerSlice: StateCreator<
         set({ isPlaying: false });
       },
       onstop: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: false, isLoading: false });
+      },
+      onend: () => {
         if (get().currentSound !== newSound) return;
         set({ isPlaying: false, isLoading: false });
       },
@@ -392,12 +411,15 @@ export const createPlayerSlice: StateCreator<
   },
 
   playNextStation: () => {
-    const { stations, currentStationIndex } = get();
-    if (stations.length > 0 && currentStationIndex !== null) {
-      const nextIndex = (currentStationIndex + 1) % stations.length;
-      get().selectStation(stations[nextIndex], nextIndex);
-      get().play().catch(console.warn);
-    }
+    const { stationsOnMap, stations, currentStation } = get();
+    const list = stationsOnMap.length > 0 ? stationsOnMap : stations;
+    if (list.length === 0) return;
+    const currentIndex = currentStation
+      ? list.findIndex((s) => s.stationuuid === currentStation.stationuuid)
+      : -1;
+    const nextIndex = (currentIndex + 1) % list.length;
+    get().selectStation(list[nextIndex], nextIndex);
+    get().play().catch(console.warn);
   },
 
   playRandomStation: () => {
