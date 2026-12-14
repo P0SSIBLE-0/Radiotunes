@@ -21,6 +21,10 @@ let activeHls: HlsController | null = null;
 let hlsSetupToken = 0;
 let pendingHlsSetup = false;
 let pendingHlsAutoPlay = false;
+let lastWorkingStation: { station: Station; index: number } | null = null;
+let currentStationFailed = false;
+let playbackRequestedForCurrent = false;
+let revertedDuringSelect = false;
 
 const searchStationsLocally = (stations: Station[], rawQuery: string): Station[] => {
   const q = rawQuery.trim().toLowerCase();
@@ -68,7 +72,354 @@ export const createPlayerSlice: StateCreator<
   [],
   [],
   PlayerSlice
-> = (set, get) => ({
+> = (set, get) => {
+  const cleanupAudioInternal = (preserveError = false) => {
+    hlsSetupToken++;
+    pendingHlsSetup = false;
+    pendingHlsAutoPlay = false;
+    activeHls?.destroy();
+    activeHls = null;
+
+    get().currentSound?.unload();
+    set({
+      currentSound: null,
+      isPlaying: false,
+      isLoading: false,
+      ...(preserveError ? {} : { errorFetchingStations: null }),
+    });
+  };
+
+  const playInternal = async (preserveError = false) => {
+    playbackRequestedForCurrent = true;
+    if (pendingHlsSetup) {
+      pendingHlsAutoPlay = true;
+      set({
+        isLoading: true,
+        ...(preserveError ? {} : { errorFetchingStations: null }),
+      });
+      return;
+    }
+    if (activeHls) {
+      set({
+        isLoading: true,
+        ...(preserveError ? {} : { errorFetchingStations: null }),
+      });
+      try {
+        await activeHls.audio.play();
+      } catch (err) {
+        console.warn("Unable to start HLS playback:", err);
+        set({ isLoading: false, isPlaying: false });
+      }
+      return;
+    }
+
+    let sound = get().currentSound;
+    if (!sound) {
+      const { currentStation, currentStationIndex } = get();
+      if (!currentStation || currentStationIndex === null) return;
+      selectStationInternal(currentStation, currentStationIndex, {
+        preserveError,
+      });
+      if (pendingHlsSetup) {
+        pendingHlsAutoPlay = true;
+        set({
+          isLoading: true,
+          ...(preserveError ? {} : { errorFetchingStations: null }),
+        });
+        return;
+      }
+      sound = get().currentSound;
+      if (!sound) return;
+    }
+    set({
+      isLoading: true,
+      ...(preserveError ? {} : { errorFetchingStations: null }),
+    });
+    try {
+      sound.play();
+    } catch (err) {
+      console.warn("Unable to start playback:", err);
+      set({ isLoading: false, isPlaying: false });
+    }
+  };
+
+  const handleStationUnavailable = (
+    failedStation: Station,
+    err: unknown,
+    fallbackShouldPlay: boolean
+  ) => {
+    currentStationFailed = true;
+    const baseMessage = formatPlaybackError(failedStation.name, err);
+    const fallback = lastWorkingStation;
+
+    if (fallback && fallback.station.stationuuid !== failedStation.stationuuid) {
+      // Clear before falling back so if the fallback station also fails, we don't loop.
+      lastWorkingStation = null;
+      revertedDuringSelect = true;
+      selectStationInternal(fallback.station, fallback.index, {
+        isFallback: true,
+        preserveError: true,
+        skipRecordClick: true,
+      });
+      set({
+        errorFetchingStations: `${baseMessage} Reverting to "${fallback.station.name}".`,
+      });
+      if (fallbackShouldPlay) {
+        void playInternal(true);
+      }
+      return;
+    }
+
+    set({
+      currentSound: null,
+      isLoading: false,
+      isPlaying: false,
+      errorFetchingStations: baseMessage,
+    });
+  };
+
+  const selectStationInternal = (
+    station: Station,
+    index: number,
+    options?: { isFallback?: boolean; preserveError?: boolean; skipRecordClick?: boolean }
+  ) => {
+    const prevStation = get().currentStation;
+    const prevIndex = get().currentStationIndex;
+    const prevWasActive = get().isPlaying || get().isLoading;
+
+    if (
+      !options?.isFallback &&
+      prevStation &&
+      prevIndex !== null &&
+      !currentStationFailed &&
+      prevStation.stationuuid !== station.stationuuid
+    ) {
+      lastWorkingStation = { station: prevStation, index: prevIndex };
+    }
+
+    currentStationFailed = false;
+    playbackRequestedForCurrent = false;
+    if (!options?.isFallback) {
+      revertedDuringSelect = false;
+    }
+    cleanupAudioInternal(options?.preserveError);
+
+    const sources = Array.from(
+      new Set(
+        [station.url_resolved, station.url].filter(
+          (u): u is string => Boolean(u && u.trim())
+        )
+      )
+    );
+
+    if (sources.length === 0) {
+      handleStationUnavailable(station, undefined, prevWasActive);
+      return;
+    }
+
+    if (isHlsUrl(sources[0]) && typeof window !== "undefined") {
+      const hlsSource = sources[0];
+      const probe = document.createElement("audio");
+      const canPlayNatively = Boolean(
+        probe.canPlayType("application/vnd.apple.mpegurl")
+      );
+
+      if (!canPlayNatively) {
+        const token = ++hlsSetupToken;
+        pendingHlsSetup = true;
+        pendingHlsAutoPlay = false;
+
+        set({
+          currentStation: station,
+          currentStationIndex: index,
+          currentSound: null,
+          ...(options?.preserveError ? {} : { errorFetchingStations: null }),
+        });
+        if (!options?.skipRecordClick) {
+          recordStationClick(station.stationuuid);
+        }
+
+        void (async () => {
+          try {
+            const { default: Hls } = await import("hls.js");
+            if (token !== hlsSetupToken) return;
+
+            if (!Hls.isSupported()) {
+              pendingHlsSetup = false;
+              handleStationUnavailable(
+                station,
+                4,
+                playbackRequestedForCurrent || prevWasActive
+              );
+              return;
+            }
+
+            const audio = new Audio();
+            audio.volume = get().volume;
+            const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+            let recoveredMedia = false;
+
+            const destroy = () => {
+              audio.pause();
+              audio.removeAttribute("src");
+              audio.load();
+              hls.destroy();
+            };
+
+            const onPlaying = () => {
+              if (token !== hlsSetupToken) return;
+              lastWorkingStation = { station, index };
+              currentStationFailed = false;
+              set({ isPlaying: true, isLoading: false, errorFetchingStations: null });
+            };
+            const onPause = () => {
+              if (token !== hlsSetupToken) return;
+              set({ isPlaying: false });
+            };
+            const onEnded = () => {
+              if (token !== hlsSetupToken) return;
+              set({ isPlaying: false, isLoading: false });
+            };
+            const onAudioError = () => {
+              if (token !== hlsSetupToken) return;
+              console.warn(`HLS audio error for station "${station.name}"`);
+              destroy();
+              activeHls = null;
+              handleStationUnavailable(
+                station,
+                4,
+                playbackRequestedForCurrent || prevWasActive
+              );
+            };
+
+            audio.addEventListener("playing", onPlaying);
+            audio.addEventListener("pause", onPause);
+            audio.addEventListener("ended", onEnded);
+            audio.addEventListener("error", onAudioError);
+
+            hls.on(Hls.Events.ERROR, (_, data) => {
+              if (token !== hlsSetupToken || !data.fatal) return;
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+                recoveredMedia = true;
+                hls.recoverMediaError();
+                return;
+              }
+              console.warn(`HLS fatal error for station "${station.name}":`, data.details);
+              destroy();
+              activeHls = null;
+              handleStationUnavailable(
+                station,
+                4,
+                playbackRequestedForCurrent || prevWasActive
+              );
+            });
+
+            hls.loadSource(hlsSource);
+            hls.attachMedia(audio);
+
+            activeHls = {
+              audio,
+              hls,
+              destroy: () => {
+                audio.removeEventListener("playing", onPlaying);
+                audio.removeEventListener("pause", onPause);
+                audio.removeEventListener("ended", onEnded);
+                audio.removeEventListener("error", onAudioError);
+                destroy();
+              },
+            };
+            pendingHlsSetup = false;
+
+            if (pendingHlsAutoPlay) {
+              pendingHlsAutoPlay = false;
+              try {
+                await audio.play();
+              } catch (playErr) {
+                if (token !== hlsSetupToken) return;
+                if (playErr instanceof DOMException && playErr.name === "NotAllowedError") {
+                  set({ isLoading: false, isPlaying: false });
+                  return;
+                }
+                throw playErr;
+              }
+            }
+          } catch (err) {
+            if (token !== hlsSetupToken) return;
+            pendingHlsSetup = false;
+            pendingHlsAutoPlay = false;
+            console.warn(`Failed to start HLS stream for "${station.name}":`, err);
+            handleStationUnavailable(
+              station,
+              4,
+              playbackRequestedForCurrent || prevWasActive
+            );
+          }
+        })();
+        return;
+      }
+    }
+
+    const newSound = new Howl({
+      src: sources,
+      html5: true,
+      format: ["mp3", "aac", "ogg", "mpeg", "m3u8"],
+      volume: get().volume,
+      onload: () => {
+        if (get().currentSound !== newSound) return;
+        lastWorkingStation = { station, index };
+        set({ isLoading: false });
+      },
+      onplay: () => {
+        if (get().currentSound !== newSound) return;
+        lastWorkingStation = { station, index };
+        currentStationFailed = false;
+        set({ isPlaying: true, isLoading: false, errorFetchingStations: null });
+      },
+      onpause: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: false });
+      },
+      onstop: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: false, isLoading: false });
+      },
+      onend: () => {
+        if (get().currentSound !== newSound) return;
+        set({ isPlaying: false, isLoading: false });
+      },
+      onloaderror: (_, err) => {
+        if (get().currentSound !== newSound) return;
+        console.warn(`Howler load error for station "${station.name}":`, err);
+        newSound.unload();
+        handleStationUnavailable(
+          station,
+          err,
+          playbackRequestedForCurrent || prevWasActive
+        );
+      },
+      onplayerror: (_, err) => {
+        if (get().currentSound !== newSound) return;
+        console.warn(`Howler play error for station "${station.name}":`, err);
+        newSound.unload();
+        handleStationUnavailable(
+          station,
+          err,
+          playbackRequestedForCurrent || prevWasActive
+        );
+      },
+    });
+    set({
+      currentStation: station,
+      currentStationIndex: index,
+      currentSound: newSound,
+      ...(options?.preserveError ? {} : { errorFetchingStations: null }),
+    });
+    if (!options?.skipRecordClick) {
+      recordStationClick(station.stationuuid);
+    }
+  };
+
+  return {
   currentStation: null,
   currentStationIndex: null,
   isPlaying: false,
@@ -115,236 +466,11 @@ export const createPlayerSlice: StateCreator<
   volume: 0.5,
 
   cleanupCurrentSound: () => {
-    hlsSetupToken++;
-    pendingHlsSetup = false;
-    pendingHlsAutoPlay = false;
-    activeHls?.destroy();
-    activeHls = null;
-
-    get().currentSound?.unload();
-    set({
-      currentSound: null,
-      isPlaying: false,
-      isLoading: false,
-      errorFetchingStations: null,
-    });
+    cleanupAudioInternal(false);
   },
 
   selectStation: (station, index) => {
-    get().cleanupCurrentSound();
-    const sources = Array.from(
-      new Set(
-        [station.url_resolved, station.url].filter(
-          (u): u is string => Boolean(u && u.trim())
-        )
-      )
-    );
-
-    if (sources.length === 0) {
-      set({
-        currentStation: station,
-        currentStationIndex: index,
-        currentSound: null,
-        isLoading: false,
-        isPlaying: false,
-        errorFetchingStations: `"${station.name}" has no playable stream URL.`,
-      });
-      return;
-    }
-
-    if (isHlsUrl(sources[0]) && typeof window !== "undefined") {
-      const hlsSource = sources[0];
-      const probe = document.createElement("audio");
-      const canPlayNatively = Boolean(
-        probe.canPlayType("application/vnd.apple.mpegurl")
-      );
-
-      if (!canPlayNatively) {
-        const token = ++hlsSetupToken;
-        pendingHlsSetup = true;
-        pendingHlsAutoPlay = false;
-
-        set({
-          currentStation: station,
-          currentStationIndex: index,
-          currentSound: null,
-          errorFetchingStations: null,
-        });
-        recordStationClick(station.stationuuid);
-
-        void (async () => {
-          try {
-            const { default: Hls } = await import("hls.js");
-            if (token !== hlsSetupToken) return;
-
-            if (!Hls.isSupported()) {
-              pendingHlsSetup = false;
-              set({
-                isLoading: false,
-                isPlaying: false,
-                errorFetchingStations: formatPlaybackError(station.name, 4),
-              });
-              return;
-            }
-
-            const audio = new Audio();
-            audio.volume = get().volume;
-            const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
-            let recoveredMedia = false;
-
-            const destroy = () => {
-              audio.pause();
-              audio.removeAttribute("src");
-              audio.load();
-              hls.destroy();
-            };
-
-            const onPlaying = () => {
-              if (token !== hlsSetupToken) return;
-              set({ isPlaying: true, isLoading: false, errorFetchingStations: null });
-            };
-            const onPause = () => {
-              if (token !== hlsSetupToken) return;
-              set({ isPlaying: false });
-            };
-            const onEnded = () => {
-              if (token !== hlsSetupToken) return;
-              set({ isPlaying: false, isLoading: false });
-            };
-            const onAudioError = () => {
-              if (token !== hlsSetupToken) return;
-              console.warn(`HLS audio error for station "${station.name}"`);
-              destroy();
-              activeHls = null;
-              set({
-                isLoading: false,
-                isPlaying: false,
-                errorFetchingStations: formatPlaybackError(station.name, 4),
-              });
-            };
-
-            audio.addEventListener("playing", onPlaying);
-            audio.addEventListener("pause", onPause);
-            audio.addEventListener("ended", onEnded);
-            audio.addEventListener("error", onAudioError);
-
-            hls.on(Hls.Events.ERROR, (_, data) => {
-              if (token !== hlsSetupToken || !data.fatal) return;
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
-                recoveredMedia = true;
-                hls.recoverMediaError();
-                return;
-              }
-              console.warn(`HLS fatal error for station "${station.name}":`, data.details);
-              destroy();
-              activeHls = null;
-              set({
-                isLoading: false,
-                isPlaying: false,
-                errorFetchingStations: formatPlaybackError(station.name, 4),
-              });
-            });
-
-            hls.loadSource(hlsSource);
-            hls.attachMedia(audio);
-
-            activeHls = {
-              audio,
-              hls,
-              destroy: () => {
-                audio.removeEventListener("playing", onPlaying);
-                audio.removeEventListener("pause", onPause);
-                audio.removeEventListener("ended", onEnded);
-                audio.removeEventListener("error", onAudioError);
-                destroy();
-              },
-            };
-            pendingHlsSetup = false;
-
-            if (pendingHlsAutoPlay) {
-              pendingHlsAutoPlay = false;
-              try {
-                await audio.play();
-              } catch (playErr) {
-                if (token !== hlsSetupToken) return;
-                if (playErr instanceof DOMException && playErr.name === "NotAllowedError") {
-                  set({ isLoading: false, isPlaying: false });
-                  return;
-                }
-                throw playErr;
-              }
-            }
-          } catch (err) {
-            if (token !== hlsSetupToken) return;
-            pendingHlsSetup = false;
-            pendingHlsAutoPlay = false;
-            console.warn(`Failed to start HLS stream for "${station.name}":`, err);
-            set({
-              isLoading: false,
-              isPlaying: false,
-              errorFetchingStations: formatPlaybackError(station.name, 4),
-            });
-          }
-        })();
-        return;
-      }
-    }
-
-    const newSound = new Howl({
-      src: sources,
-      html5: true,
-      format: ["mp3", "aac", "ogg", "mpeg", "m3u8"],
-      volume: get().volume,
-      onload: () => {
-        if (get().currentSound !== newSound) return;
-        set({ isLoading: false });
-      },
-      onplay: () => {
-        if (get().currentSound !== newSound) return;
-        set({ isPlaying: true, isLoading: false, errorFetchingStations: null });
-      },
-      onpause: () => {
-        if (get().currentSound !== newSound) return;
-        set({ isPlaying: false });
-      },
-      onstop: () => {
-        if (get().currentSound !== newSound) return;
-        set({ isPlaying: false, isLoading: false });
-      },
-      onend: () => {
-        if (get().currentSound !== newSound) return;
-        set({ isPlaying: false, isLoading: false });
-      },
-      onloaderror: (_, err) => {
-        if (get().currentSound !== newSound) return;
-        console.warn(`Howler load error for station "${station.name}":`, err);
-        newSound.unload();
-        set({
-          currentSound: null,
-          isLoading: false,
-          isPlaying: false,
-          errorFetchingStations: formatPlaybackError(station.name, err),
-        });
-      },
-      onplayerror: (_, err) => {
-        if (get().currentSound !== newSound) return;
-        console.warn(`Howler play error for station "${station.name}":`, err);
-        newSound.unload();
-        set({
-          currentSound: null,
-          isLoading: false,
-          isPlaying: false,
-          errorFetchingStations: formatPlaybackError(station.name, err),
-        });
-      },
-    });
-    set({
-      currentStation: station,
-      currentStationIndex: index,
-      currentSound: newSound,
-      errorFetchingStations: null,
-    });
-    recordStationClick(station.stationuuid);
+    selectStationInternal(station, index);
   },
   setVolume: (volume: number) => {
     set({ volume });
@@ -355,46 +481,19 @@ export const createPlayerSlice: StateCreator<
   },
 
   play: async () => {
-    if (pendingHlsSetup) {
-      pendingHlsAutoPlay = true;
-      set({ isLoading: true, errorFetchingStations: null });
-      return;
-    }
-    if (activeHls) {
-      set({ isLoading: true, errorFetchingStations: null });
-      try {
-        await activeHls.audio.play();
-      } catch (err) {
-        console.warn("Unable to start HLS playback:", err);
-        set({ isLoading: false, isPlaying: false });
+    if (revertedDuringSelect) {
+      revertedDuringSelect = false;
+      if (!get().isLoading && !get().isPlaying) {
+        await playInternal(true);
       }
       return;
     }
-
-    let sound = get().currentSound;
-    if (!sound) {
-      const { currentStation, currentStationIndex } = get();
-      if (!currentStation || currentStationIndex === null) return;
-      get().selectStation(currentStation, currentStationIndex);
-      if (pendingHlsSetup) {
-        pendingHlsAutoPlay = true;
-        set({ isLoading: true, errorFetchingStations: null });
-        return;
-      }
-      sound = get().currentSound;
-      if (!sound) return;
-    }
-    set({ isLoading: true, errorFetchingStations: null });
-    try {
-      sound.play();
-    } catch (err) {
-      console.warn("Unable to start playback:", err);
-      set({ isLoading: false, isPlaying: false });
-    }
+    await playInternal(false);
   },
 
   pause: () => {
     pendingHlsAutoPlay = false;
+    playbackRequestedForCurrent = false;
     if (activeHls) {
       activeHls.audio.pause();
     }
@@ -435,4 +534,5 @@ export const createPlayerSlice: StateCreator<
     get().selectStation(stationsOnMap[randomIndex], randomIndex);
     get().play().catch(console.warn);
   },
-});
+};
+};
