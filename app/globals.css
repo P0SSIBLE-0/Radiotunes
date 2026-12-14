@@ -111,34 +111,22 @@ body, html, #root {
 
 @layer components {
   .glass-surface {
-    background: linear-gradient(
-      155deg,
-      rgba(255, 255, 255, 0.84) 0%,
-      rgba(248, 250, 252, 0.68) 60%,
-      rgba(241, 245, 249, 0.76) 100%
-    );
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
-    backdrop-filter: blur(24px) saturate(180%);
-    border: 1px solid rgba(255, 255, 255, 0.75);
+    background: rgba(255, 255, 255, 0.78);
+    -webkit-backdrop-filter: blur(26px) saturate(165%);
+    backdrop-filter: blur(26px) saturate(165%);
+    border: 1px solid rgba(15, 23, 42, 0.08);
     box-shadow:
-      0 18px 42px -12px rgba(15, 23, 42, 0.18),
-      0 4px 14px -2px rgba(15, 23, 42, 0.08),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
-      inset 0 -1px 0 0 rgba(15, 23, 42, 0.04);
+      0 12px 32px -8px rgba(15, 23, 42, 0.14),
+      0 2px 8px -2px rgba(15, 23, 42, 0.06),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.75);
   }
 
   html.dark .glass-surface {
-    background: linear-gradient(
-      155deg,
-      rgba(26, 32, 43, 0.78) 0%,
-      rgba(16, 20, 28, 0.68) 60%,
-      rgba(11, 15, 22, 0.76) 100%
-    );
-    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(17, 21, 28, 0.76);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     box-shadow:
-      0 24px 52px -12px rgba(0, 0, 0, 0.72),
-      0 8px 18px -4px rgba(0, 0, 0, 0.45),
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
-      inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+      0 20px 44px -10px rgba(0, 0, 0, 0.65),
+      0 4px 12px -2px rgba(0, 0, 0, 0.35),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   }
 }
