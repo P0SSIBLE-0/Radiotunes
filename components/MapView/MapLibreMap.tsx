@@ -110,9 +110,6 @@ const MapLibreMap: React.FC = () => {
                 type: "FeatureCollection",
                 features: [],
               },
-              cluster: true,
-              clusterMaxZoom: 11,
-              clusterRadius: 45,
             },
           },
           layers: [
@@ -129,45 +126,9 @@ const MapLibreMap: React.FC = () => {
               layout: { visibility: initialDark ? "visible" : "none" },
             },
             {
-              id: "clusters-halo",
-              type: "circle",
-              source: "stations",
-              filter: ["has", "point_count"],
-              paint: {
-                "circle-color": initialDark ? "#38bdf8" : "#2563eb",
-                "circle-opacity": 0.22,
-                "circle-radius": [
-                  "step",
-                  ["get", "point_count"],
-                  18,
-                  25, 24,
-                  150, 30,
-                ],
-              },
-            },
-            {
-              id: "clusters",
-              type: "circle",
-              source: "stations",
-              filter: ["has", "point_count"],
-              paint: {
-                "circle-color": initialDark ? "#e2e8f0" : "#1e293b",
-                "circle-stroke-width": 2,
-                "circle-stroke-color": initialDark ? "#0f172a" : "#ffffff",
-                "circle-radius": [
-                  "step",
-                  ["get", "point_count"],
-                  10,
-                  25, 14,
-                  150, 18,
-                ],
-              },
-            },
-            {
               id: "stations-layer",
               type: "circle",
               source: "stations",
-              filter: ["!", ["has", "point_count"]],
               paint: {
                 "circle-radius": [
                   "interpolate",
@@ -224,7 +185,7 @@ const MapLibreMap: React.FC = () => {
     };
   }, []);
 
-  // Handle Theme Changes (Basemap toggling and Station/Cluster Colors)
+  // Handle Theme Changes (Basemap toggling and Station Colors)
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     const map = mapRef.current;
@@ -233,13 +194,6 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-light-layer")) map.setLayoutProperty("carto-light-layer", "visibility", "none");
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "visible");
 
-      if (map.getLayer("clusters-halo")) {
-        map.setPaintProperty("clusters-halo", "circle-color", "#38bdf8");
-      }
-      if (map.getLayer("clusters")) {
-        map.setPaintProperty("clusters", "circle-color", "#e2e8f0");
-        map.setPaintProperty("clusters", "circle-stroke-color", "#0f172a");
-      }
       if (map.getLayer("stations-layer")) {
         map.setPaintProperty("stations-layer", "circle-color", "#FFFFFF");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#252525");
@@ -248,13 +202,6 @@ const MapLibreMap: React.FC = () => {
       if (map.getLayer("carto-light-layer")) map.setLayoutProperty("carto-light-layer", "visibility", "visible");
       if (map.getLayer("carto-dark-layer")) map.setLayoutProperty("carto-dark-layer", "visibility", "none");
 
-      if (map.getLayer("clusters-halo")) {
-        map.setPaintProperty("clusters-halo", "circle-color", "#2563eb");
-      }
-      if (map.getLayer("clusters")) {
-        map.setPaintProperty("clusters", "circle-color", "#1e293b");
-        map.setPaintProperty("clusters", "circle-stroke-color", "#ffffff");
-      }
       if (map.getLayer("stations-layer")) {
         map.setPaintProperty("stations-layer", "circle-color", "#000000");
         map.setPaintProperty("stations-layer", "circle-stroke-color", "#FFFFFF");
@@ -274,7 +221,7 @@ const MapLibreMap: React.FC = () => {
     });
   }, [stationFeatures, mapLoaded]);
 
-  // Handle Interactions (Hover, Click on Stations & Clusters)
+  // Handle Interactions (Hover, Click)
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
     const map = mapRef.current;
@@ -313,45 +260,14 @@ const MapLibreMap: React.FC = () => {
       }
     };
 
-    const onClusterMouseEnter = () => {
-      map.getCanvas().style.cursor = 'pointer';
-      setHoverInfo(null);
-    };
-
-    const onClusterMouseLeave = () => {
-      map.getCanvas().style.cursor = '';
-    };
-
-    const onClusterClick = async (e: maplibregl.MapLayerMouseEvent) => {
-      const feature = e.features?.[0];
-      if (!feature) return;
-      const clusterId = feature.properties?.cluster_id as number | undefined;
-      if (clusterId == null) return;
-      const source = map.getSource("stations") as maplibregl.GeoJSONSource | undefined;
-      if (!source) return;
-      try {
-        const zoom = await source.getClusterExpansionZoom(clusterId);
-        const coordinates = (feature.geometry as GeoJSON.Point).coordinates as [number, number];
-        map.easeTo({ center: coordinates, zoom });
-      } catch (err) {
-        console.error("MapLibreMap: Failed to expand cluster:", err);
-      }
-    };
-
     map.on('mouseenter', 'stations-layer', onMouseEnter);
     map.on('mouseleave', 'stations-layer', onMouseLeave);
     map.on('click', 'stations-layer', onClick);
-    map.on('mouseenter', 'clusters', onClusterMouseEnter);
-    map.on('mouseleave', 'clusters', onClusterMouseLeave);
-    map.on('click', 'clusters', onClusterClick);
 
     return () => {
       map.off('mouseenter', 'stations-layer', onMouseEnter);
       map.off('mouseleave', 'stations-layer', onMouseLeave);
       map.off('click', 'stations-layer', onClick);
-      map.off('mouseenter', 'clusters', onClusterMouseEnter);
-      map.off('mouseleave', 'clusters', onClusterMouseLeave);
-      map.off('click', 'clusters', onClusterClick);
     };
   }, [mapLoaded, selectStation, play]);
 
