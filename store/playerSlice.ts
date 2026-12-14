@@ -51,19 +51,23 @@ const searchStationsLocally = (stations: Station[], rawQuery: string): Station[]
   return [...prefixMatches, ...otherMatches].slice(0, MAX_SEARCH_RESULTS);
 };
 
+const truncateName = (name: string, max = 16): string =>
+  name.length > max ? `${name.slice(0, max - 1).trimEnd()}…` : name;
+
 const formatPlaybackError = (stationName: string, err: unknown): string => {
+  const shortName = truncateName(stationName, 24);
   const code = typeof err === "number" ? err : undefined;
   switch (code) {
     case 1:
-      return `Playback aborted for "${stationName}".`;
+      return `Playback aborted: ${shortName}`;
     case 2:
-      return `Network error while loading "${stationName}".`;
+      return `Network error: ${shortName}`;
     case 3:
-      return `Audio format unsupported for "${stationName}".`;
+      return `Unsupported audio: ${shortName}`;
     case 4:
-      return `"${stationName}" stream is currently unavailable.`;
+      return `${shortName} unavailable`;
     default:
-      return `Couldn't play "${stationName}".`;
+      return `Couldn't play ${shortName}`;
   }
 };
 
@@ -162,7 +166,7 @@ export const createPlayerSlice: StateCreator<
         skipRecordClick: true,
       });
       set({
-        errorFetchingStations: `${baseMessage} Reverting to "${fallback.station.name}".`,
+        errorFetchingStations: `${truncateName(failedStation.name)} unavailable · back to ${truncateName(fallback.station.name)}`,
       });
       if (fallbackShouldPlay) {
         void playInternal(true);
