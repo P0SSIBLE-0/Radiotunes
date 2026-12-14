@@ -211,7 +211,7 @@ const Player: React.FC = () => {
       <motion.div
         layout="position"
         transition={{ type: "spring", damping: 25, stiffness: 550, duration: 0.3 }}
-        className="w-full bg-background/60 backdrop-blur-md saturate-180 -border-2 border-background/10 shadow-xl p-4"
+        className="w-full bg-background/40 backdrop-blur-md saturate-100 -border-2 border-background/10 shadow-lg p-4"
         style={{
           borderRadius: isExpanded ? "20px" : "16px",
         }}
