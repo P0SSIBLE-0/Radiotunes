@@ -100,46 +100,35 @@ export const createStationSlice: StateCreator<
       set({ isLoadingStations: true, errorFetchingStations: null });
     }
 
-    const FIRST_CHUNK_SIZE = 1000;
-    const BATCH_CHUNK_SIZE = 2500;
+    const CHUNK_SIZE = 1000;
     const CONCURRENCY = 3;
+    const MAP_SYNC_INTERVAL = 5000;
     set({ selectedGenre: "All", selectedMood: null });
 
-    const appendStations = (newStations: Station[]) => {
+    const hasActiveFilter = () => {
       const { selectedGenre, selectedMood } = get();
-      const hasActiveFilter =
+      return (
         (selectedGenre !== null && selectedGenre !== "All") ||
-        selectedMood !== null;
-
-      set((state) => ({
-        stations: [...state.stations, ...newStations],
-        ...(hasActiveFilter
-          ? {}
-          : { stationsOnMap: [...state.stationsOnMap, ...newStations] }),
-      }));
-
-      if (hasActiveFilter) {
-        applyFilters(get, set);
-      }
+        selectedMood !== null
+      );
     };
 
-    const resolveInitialSelection = (allLoaded: Station[], isComplete: boolean) => {
-      const matched = selectInitialStation(allLoaded);
-      if (matched || !autoSelectFirst || get().currentStation || allLoaded.length === 0) {
+    const resolveInitialSelection = (candidates: Station[], isComplete: boolean) => {
+      const matched = selectInitialStation(candidates);
+      if (matched || !autoSelectFirst || get().currentStation || candidates.length === 0) {
         return;
       }
       // If a shared ?station= URL was requested, wait for remaining chunks before
       // falling back to the first station so playback doesn't abruptly switch mid-load.
       if (!get().initialStationId || isComplete) {
-        get().selectStation(allLoaded[0], 0);
+        get().selectStation(candidates[0], 0);
       }
     };
 
     try {
       // 1. Fetch the top 1,000 stations first for fast initial render and interaction.
-      const firstChunk = await fetchStations(FIRST_CHUNK_SIZE, 0);
-      const accumulated = [...firstChunk];
-      const singleChunkDone = firstChunk.length < FIRST_CHUNK_SIZE;
+      const firstChunk = await fetchStations(CHUNK_SIZE, 0);
+      const singleChunkDone = firstChunk.length < CHUNK_SIZE;
 
       set({
         stations: firstChunk,
@@ -147,52 +136,92 @@ export const createStationSlice: StateCreator<
         isLoadingStations: false,
         allStationsLoaded: singleChunkDone,
       });
-      resolveInitialSelection(accumulated, singleChunkDone);
+      resolveInitialSelection(firstChunk, singleChunkDone);
 
       if (singleChunkDone) {
-        console.log(`All stations loaded. Total: ${accumulated.length}`);
-        await setCachedStations(accumulated);
+        console.log(`All stations loaded. Total: ${firstChunk.length}`);
+        await setCachedStations(firstChunk);
         return;
       }
 
-      // 2. Fetch remaining stations in bounded concurrent batches so MapLibre
-      //    only re-tiles a few times instead of once per 1,000-station chunk.
-      let nextOffset = firstChunk.length;
-      let done = false;
+      // 2. Fetch remaining 1,000-station chunks with a sliding concurrency pool.
+      //    Update `stations` as each 1,000-station chunk finishes so LoadingCounter
+      //    increments smoothly, while batching `stationsOnMap` updates every ~5,000
+      //    stations to keep MapLibre re-tiling overhead low.
+      const chunksByIndex = new Map<number, Station[]>([[0, firstChunk]]);
+      let nextChunkIndex = 1;
+      let endChunkIndex = Infinity;
+      let lastMapSyncCount = firstChunk.length;
 
-      while (!done) {
-        const offsets = Array.from(
-          { length: CONCURRENCY },
-          (_, i) => nextOffset + i * BATCH_CHUNK_SIZE
-        );
-        const chunks = await Promise.all(
-          offsets.map((offset) => fetchStations(BATCH_CHUNK_SIZE, offset))
-        );
+      const buildOrderedStations = (maxIndex: number): Station[] => {
+        const ordered: Station[] = [];
+        const indices = Array.from(chunksByIndex.keys())
+          .filter((idx) => idx <= maxIndex)
+          .sort((a, b) => a - b);
+        for (const idx of indices) {
+          const chunk = chunksByIndex.get(idx);
+          if (chunk) ordered.push(...chunk);
+        }
+        return ordered;
+      };
 
-        const batchStations: Station[] = [];
-        for (const chunk of chunks) {
-          batchStations.push(...chunk);
-          if (chunk.length < BATCH_CHUNK_SIZE) {
-            done = true;
-            break;
+      const worker = async () => {
+        while (true) {
+          const chunkIndex = nextChunkIndex++;
+          if (chunkIndex > endChunkIndex) break;
+
+          const chunk = await fetchStations(CHUNK_SIZE, chunkIndex * CHUNK_SIZE);
+          if (chunkIndex > endChunkIndex) break;
+
+          if (chunk.length < CHUNK_SIZE) {
+            endChunkIndex = Math.min(endChunkIndex, chunkIndex);
           }
-        }
 
-        if (batchStations.length > 0) {
-          accumulated.push(...batchStations);
-          appendStations(batchStations);
-        }
+          if (chunk.length > 0) {
+            chunksByIndex.set(chunkIndex, chunk);
+            const updatedStations = buildOrderedStations(endChunkIndex);
+            const filtered = hasActiveFilter();
+            const shouldSyncMap =
+              !filtered &&
+              updatedStations.length - lastMapSyncCount >= MAP_SYNC_INTERVAL;
 
-        if (done) {
-          set({ allStationsLoaded: true });
-          resolveInitialSelection(accumulated, true);
-          console.log(`All stations loaded. Total: ${accumulated.length}`);
-          await setCachedStations(accumulated);
-        } else {
-          resolveInitialSelection(accumulated, false);
-          nextOffset += CONCURRENCY * BATCH_CHUNK_SIZE;
+            if (shouldSyncMap) {
+              lastMapSyncCount = updatedStations.length;
+            }
+
+            set({
+              stations: updatedStations,
+              ...(shouldSyncMap ? { stationsOnMap: updatedStations } : {}),
+            });
+
+            if (filtered) {
+              applyFilters(get, set);
+            }
+
+            // Check shared station match against all loaded stations so index is accurate.
+            resolveInitialSelection(updatedStations, false);
+          }
+
+          if (chunk.length < CHUNK_SIZE) break;
         }
+      };
+
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+
+      const finalStations = buildOrderedStations(endChunkIndex);
+      const filtered = hasActiveFilter();
+      set({
+        stations: finalStations,
+        allStationsLoaded: true,
+        ...(filtered ? {} : { stationsOnMap: finalStations }),
+      });
+      if (filtered) {
+        applyFilters(get, set);
       }
+
+      resolveInitialSelection(finalStations, true);
+      console.log(`All stations loaded. Total: ${finalStations.length}`);
+      await setCachedStations(finalStations);
     } catch (error) {
       console.error("Error during incremental fetch:", error);
       set({
