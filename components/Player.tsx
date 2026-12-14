@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { useAppStore } from "@/store/index";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -7,21 +7,16 @@ import {
   Heart,
   MapPin,
   Moon,
-  Sun,
   Shuffle,
-  ChevronUp,
-  ChevronDown,
+  Maximize2,
+  Minimize2,
   Loader2,
   Share2,
   Check,
-  Radio,
 } from "lucide-react";
 import Filters from "./Filters";
 import Volume from "./Volume";
-import toast from "react-hot-toast";
-
-const EXPAND_EASE = [0.22, 1, 0.36, 1] as const;
-const COLLAPSE_EASE = [0.32, 0.72, 0, 1] as const;
+import toast from 'react-hot-toast';
 
 const getCurrentTime = () =>
   new Date().toLocaleTimeString([], {
@@ -46,30 +41,14 @@ const LiveClock: React.FC = React.memo(() => {
     };
   }, []);
 
-  return (
-    <span className="font-mono text-[11px] tracking-wide text-secondary/80 tabular-nums">
-      {time}
-    </span>
-  );
+  return <span className="font-mono text-sm">{time}</span>;
 });
 LiveClock.displayName = "LiveClock";
 
-const EqualizerBars: React.FC = () => (
-  <span className="inline-flex items-end gap-[2px] h-2.5" aria-hidden="true">
-    <span className="w-[2px] h-full rounded-full bg-emerald-500 eq-bar-1" />
-    <span className="w-[2px] h-full rounded-full bg-emerald-500 eq-bar-2" />
-    <span className="w-[2px] h-full rounded-full bg-emerald-500 eq-bar-3" />
-  </span>
-);
-
 const Player: React.FC = () => {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isMorphing, setIsMorphing] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [contentHeight, setContentHeight] = useState<number | null>(null);
-  const contentRef = useRef<HTMLDivElement | null>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const [shuffleClicks, setShuffleClicks] = useState(0);
   const currentStation = useAppStore((s) => s.currentStation);
   const isPlaying = useAppStore((s) => s.isPlaying);
   const isLoading = useAppStore((s) => s.isLoading);
@@ -86,25 +65,6 @@ const Player: React.FC = () => {
   const toggleFavorite = useAppStore((s) => s.toggleFavorite);
   const setVolume = useAppStore((s) => s.setVolume);
   const volume = useAppStore((s) => s.volume);
-  const hasStation = Boolean(currentStation);
-
-  // Measure inner card height so the unified glass sheet morphs smoothly
-  useEffect(() => {
-    const el = contentRef.current;
-    if (!el) return;
-
-    const observer = new ResizeObserver(() => {
-      setContentHeight(el.offsetHeight);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasStation]);
-
-  useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    };
-  }, []);
 
   // OS Media Session integration (lock screen / hardware media keys)
   useEffect(() => {
@@ -172,35 +132,26 @@ const Player: React.FC = () => {
 
   // Show error toast when errorFetchingStations changes
   useEffect(() => {
-    if (errorFetchingStations) {
+
+    if (!!errorFetchingStations) {
       toast.error(errorFetchingStations);
     }
   }, [errorFetchingStations]);
 
   if (!currentStation) {
+    // A simple placeholder when no station is selected
     return (
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-50">
-        <div className="glass-surface h-14 rounded-full flex justify-center items-center gap-2">
-          <Radio size={15} className="text-secondary animate-pulse" />
-          <p className="text-xs font-medium text-secondary">
-            Select a station on the map
-          </p>
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-full max-w-sm px-4">
+        <div className="h-20 bg-white/70 dark:bg-black/30 backdrop-blur-xl border border-white/20 dark:border-black/20 shadow-lg rounded-2xl flex justify-center items-center">
+          <p className="text-slate-500 dark:text-white">No station selected.</p>
         </div>
       </div>
     );
   }
 
+
+
   const isFavorite = favoriteStationIds.includes(currentStation.stationuuid);
-
-  const handleExpand = () => {
-    setIsMorphing(true);
-    setIsExpanded(true);
-  };
-
-  const handleCollapse = () => {
-    setIsMorphing(true);
-    setIsExpanded(false);
-  };
 
   const handleShare = async () => {
     if (!currentStation) return;
@@ -212,6 +163,7 @@ const Player: React.FC = () => {
       url: shareUrl,
     };
 
+    // Use the Web Share API if available (on mobile)
     if (navigator.share) {
       try {
         await navigator.share(shareData);
@@ -220,11 +172,11 @@ const Player: React.FC = () => {
         console.warn("Share failed:", err);
       }
     } else {
+      // Fallback for desktop: copy URL to clipboard
       try {
         await navigator.clipboard.writeText(shareUrl);
         setCopied(true);
-        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
+        setTimeout(() => setCopied(false), 1500);
         toast.success("Link copied to clipboard!");
       } catch (err) {
         console.warn("Failed to copy link:", err);
@@ -233,316 +185,339 @@ const Player: React.FC = () => {
     }
   };
 
-  const activeEase = isExpanded ? EXPAND_EASE : COLLAPSE_EASE;
-  const morphDuration = isExpanded ? 0.34 : 0.24;
-  const iconBtnClass =
-    "p-2 rounded-full text-secondary hover:text-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.92] transition-all cursor-pointer flex items-center justify-center";
-  const utilityBtnClass =
-    "p-1.5 rounded-full text-secondary hover:text-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.92] transition-all cursor-pointer flex items-center justify-center";
+  const handleShuffle = () => {
+    setShuffleClicks((c) => c + 1);
+    playRandomStation();
+  };
 
-  const renderTransportIcon = (iconSize: number) => (
+  const iconButtonClass =
+    "p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center";
+  const utilityButtonClass =
+    "p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex items-center justify-center";
+  const buttonSpring = { type: "spring" as const, stiffness: 500, damping: 28 };
+
+  const renderPlayStateIcon = (size: number, keyPrefix: string) => (
     <AnimatePresence mode="wait" initial={false}>
       {isLoading ? (
         <motion.span
-          key="loader"
-          initial={{ opacity: 0, scale: 0.75 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.75 }}
+          key={`${keyPrefix}-loader`}
+          initial={{ scale: 0.65, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={{ scale: 0.65, opacity: 0 }}
           transition={{ duration: 0.14 }}
           className="flex items-center justify-center"
         >
-          <Loader2 size={iconSize} className="animate-spin" />
+          <Loader2 size={size} className="animate-spin" />
         </motion.span>
       ) : isPlaying ? (
         <motion.span
-          key="pause"
-          initial={{ opacity: 0, scale: 0.75 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.75 }}
+          key={`${keyPrefix}-pause`}
+          initial={{ scale: 0.65, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={{ scale: 0.65, opacity: 0 }}
           transition={{ duration: 0.14 }}
           className="flex items-center justify-center"
         >
-          <Pause size={iconSize} fill="currentColor" />
+          <Pause size={size} />
         </motion.span>
       ) : (
         <motion.span
-          key="play"
-          initial={{ opacity: 0, scale: 0.75 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.75 }}
+          key={`${keyPrefix}-play`}
+          initial={{ scale: 0.65, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={{ scale: 0.65, opacity: 0 }}
           transition={{ duration: 0.14 }}
-          className="flex items-center justify-center translate-x-[1px]"
+          className="flex items-center justify-center"
         >
-          <Play size={iconSize} fill="currentColor" />
+          <Play size={size} />
         </motion.span>
       )}
     </AnimatePresence>
   );
 
+
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-50">
-      {/* --- Single Unified Floating Glass Instrument --- */}
+    // This container holds both the Filters and the Player, managing their overall layout.
+    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 flex flex-col items-center gap-3 z-50">
+      {/* --- Animated Filters Panel --- */}
+      <AnimatePresence>
+        {isExpanded && (
+          <motion.div
+            key="filters-panel"
+            className="w-full"
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.97 }}
+            transition={{ type: "spring", stiffness: 380, damping: 28 }}
+          >
+            <Filters />
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* --- Main Player Container --- */}
       <motion.div
-        initial={false}
-        animate={{
-          height: contentHeight ?? "auto",
-          borderRadius: isExpanded ? 22 : 18,
+        layout
+        transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.85 }}
+        className="w-full bg-background/60 backdrop-blur-md saturate-180 border border-black/5 dark:border-white/10 shadow-xl p-4"
+        style={{
+          borderRadius: isExpanded ? 20 : 16,
         }}
-        transition={{
-          height: { duration: morphDuration, ease: activeEase },
-          borderRadius: { duration: morphDuration, ease: activeEase },
-        }}
-        onAnimationComplete={() => setIsMorphing(false)}
-        style={{ overflow: isMorphing ? "hidden" : "visible" }}
-        className="glass-surface relative w-full"
       >
-        <div ref={contentRef} className="relative z-10">
-          <AnimatePresence mode="popLayout" initial={false}>
-            {isExpanded ? (
-              // --- EXPANDED UNIFIED VIEW ---
-              <motion.div
-                key="expanded"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{
-                  opacity: 1,
-                  y: 0,
-                  transition: { duration: 0.26, delay: 0.03, ease: EXPAND_EASE },
-                }}
-                exit={{
-                  opacity: 0,
-                  y: 4,
-                  transition: { duration: 0.14, ease: COLLAPSE_EASE },
-                }}
-              >
-                {/* Integrated Filter Drawer */}
-                <div className="p-3.5 border-b border-black/[0.06] dark:border-white/[0.07]">
-                  <Filters />
+        <AnimatePresence mode="wait" initial={false}>
+          {isExpanded ? (
+            // --- EXPANDED LAYOUT ---
+            <motion.div
+              key="expanded"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="flex flex-col gap-4 py-1"
+            >
+              {/* Top Bar: Time and Utility Icons */}
+              <div className="flex justify-between items-center text-primary">
+                <div className="flex items-center gap-2">
+                  <LiveClock />
+                  <AnimatePresence>
+                    {isPlaying && (
+                      <motion.span
+                        initial={{ opacity: 0, scale: 0.6 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.6 }}
+                        transition={{ duration: 0.2 }}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500"
+                      >
+                        <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Live
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </div>
+                <div className="flex items-center gap-1.5">
+                  <motion.button
+                    type="button"
+                    onClick={handleShare}
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.88 }}
+                    transition={buttonSpring}
+                    className={utilityButtonClass}
+                    title="Share"
+                    aria-label="Share station"
+                  >
+                    <AnimatePresence mode="wait" initial={false}>
+                      {copied ? (
+                        <motion.span
+                          key="copied"
+                          initial={{ scale: 0.5, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.5, opacity: 0 }}
+                          transition={{ duration: 0.14 }}
+                          className="text-emerald-500"
+                        >
+                          <Check size={18} />
+                        </motion.span>
+                      ) : (
+                        <motion.span
+                          key="share"
+                          initial={{ scale: 0.5, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.5, opacity: 0 }}
+                          transition={{ duration: 0.14 }}
+                        >
+                          <Share2 size={18} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    onClick={toggleDarkMode}
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.88 }}
+                    animate={{ rotate: isDarkMode ? 180 : 0 }}
+                    transition={{ type: "spring", stiffness: 320, damping: 22 }}
+                    className={utilityButtonClass}
+                    title="Theme"
+                    aria-label="Toggle theme"
+                  >
+                    <Moon size={18} />
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    onClick={() => setIsExpanded(false)}
+                    whileHover={{ scale: 1.1 }}
+                    whileTap={{ scale: 0.88 }}
+                    transition={buttonSpring}
+                    className={utilityButtonClass}
+                    title="Collapse"
+                    aria-label="Collapse player"
+                  >
+                    <Minimize2 size={18} className="rotate-180" />
+                  </motion.button>
+                </div>
+              </div>
 
-                {/* Integrated Player Controls */}
-                <div className="flex flex-col gap-3.5 px-4 pt-3 pb-4">
-                  {/* Quiet Metadata + Utility Actions */}
-                  <div className="flex justify-between items-center">
-                    <div className="flex items-center gap-2">
-                      <LiveClock />
-                      {isPlaying && <EqualizerBars />}
-                    </div>
-
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={handleShare}
-                        title="Share station"
-                        aria-label="Share station"
-                        className={utilityBtnClass}
-                      >
-                        <AnimatePresence mode="wait" initial={false}>
-                          {copied ? (
-                            <motion.span
-                              key="copied"
-                              initial={{ opacity: 0, scale: 0.7 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={{ opacity: 0, scale: 0.7 }}
-                              transition={{ duration: 0.14 }}
-                              className="text-emerald-500"
-                            >
-                              <Check size={15} />
-                            </motion.span>
-                          ) : (
-                            <motion.span
-                              key="share"
-                              initial={{ opacity: 0, scale: 0.7 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={{ opacity: 0, scale: 0.7 }}
-                              transition={{ duration: 0.14 }}
-                            >
-                              <Share2 size={15} />
-                            </motion.span>
-                          )}
-                        </AnimatePresence>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={toggleDarkMode}
-                        title={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
-                        aria-label="Toggle theme"
-                        className={utilityBtnClass}
-                      >
-                        <AnimatePresence mode="wait" initial={false}>
-                          <motion.span
-                            key={isDarkMode ? "sun" : "moon"}
-                            initial={{ opacity: 0, rotate: -25, scale: 0.75 }}
-                            animate={{ opacity: 1, rotate: 0, scale: 1 }}
-                            exit={{ opacity: 0, rotate: 25, scale: 0.75 }}
-                            transition={{ duration: 0.16 }}
-                          >
-                            {isDarkMode ? <Sun size={15} /> : <Moon size={15} />}
-                          </motion.span>
-                        </AnimatePresence>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleCollapse}
-                        title="Collapse"
-                        aria-label="Collapse player"
-                        className={utilityBtnClass}
-                      >
-                        <ChevronDown size={16} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Clean Station Typography */}
-                  <div className="text-center px-2">
+              {/* Station Info */}
+              <div className="text-center overflow-hidden">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={currentStation.stationuuid}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  >
                     <h2
-                      className="text-lg font-semibold tracking-[-0.02em] text-primary truncate"
+                      className="text-2xl font-semibold text-primary truncate"
                       title={currentStation.name}
                     >
                       {currentStation.name}
                     </h2>
-                    <p className="text-xs text-secondary truncate mt-0.5">
-                      {currentStation.country || "Worldwide"}
-                    </p>
-                  </div>
+                    <p className="text-sm text-secondary truncate">{currentStation.country}</p>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
 
-                  {/* Balanced Tonal Transport Bar */}
-                  <div className="flex items-center justify-between px-2 pt-0.5">
-                    <Volume
-                      setVolume={setVolume}
-                      volume={volume}
-                      size={18}
-                      buttonClassName={iconBtnClass}
-                    />
-
-                    <motion.button
-                      type="button"
-                      title={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                      aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                      whileTap={{ scale: 0.85 }}
-                      animate={isFavorite ? { scale: [1, 1.22, 1] } : { scale: 1 }}
-                      transition={{ duration: 0.24 }}
-                      className={`${iconBtnClass} ${
-                        isFavorite ? "!text-red-500" : ""
-                      }`}
-                      onClick={() => toggleFavorite(currentStation.stationuuid)}
-                    >
-                      <Heart size={18} fill={isFavorite ? "currentColor" : "none"} />
-                    </motion.button>
-
-                    <button
-                      type="button"
-                      onClick={togglePlayPause}
-                      title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-                      aria-label={isPlaying ? "Pause" : "Play"}
-                      className="size-10 rounded-full bg-black/[0.08] dark:bg-white/[0.12] hover:bg-black/[0.13] dark:hover:bg-white/[0.18] ring-1 ring-black/[0.07] dark:ring-white/[0.12] text-primary hover:scale-[1.04] active:scale-[0.94] transition-all cursor-pointer flex items-center justify-center shrink-0"
-                    >
-                      {renderTransportIcon(18)}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={locateCurrentStation}
-                      title="Show on Map"
-                      aria-label="Show station on map"
-                      className={iconBtnClass}
-                    >
-                      <MapPin size={18} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={playRandomStation}
-                      title="Play Random Station"
-                      aria-label="Play random station"
-                      className={iconBtnClass}
-                    >
-                      <Shuffle size={18} />
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            ) : (
-              // --- COLLAPSED BAR ---
-              <motion.div
-                key="collapsed"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{
-                  opacity: 1,
-                  y: 0,
-                  transition: { duration: 0.2, delay: 0.03, ease: COLLAPSE_EASE },
-                }}
-                exit={{
-                  opacity: 0,
-                  y: -4,
-                  transition: { duration: 0.12, ease: EXPAND_EASE },
-                }}
-                className="flex items-center gap-3 px-4 py-3 justify-between"
-              >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <span
-                    className={`size-2 rounded-full shrink-0 transition-colors ${
-                      isLoading
-                        ? "bg-amber-400 animate-pulse"
-                        : isPlaying
-                        ? "bg-emerald-500"
-                        : "bg-secondary/40"
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-sm font-semibold tracking-[-0.01em] text-primary truncate">
-                      {currentStation.name}
+              {/* Main Controls */}
+              <div className="flex justify-around items-center text-primary">
+                <motion.button
+                  type="button"
+                  onClick={togglePlayPause}
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.88 }}
+                  transition={buttonSpring}
+                  className={`relative ${iconButtonClass}`}
+                  title={isPlaying ? "Pause" : "Play"}
+                  aria-label={isPlaying ? "Pause" : "Play"}
+                >
+                  {renderPlayStateIcon(24, "expanded")}
+                </motion.button>
+                <Volume setVolume={setVolume} volume={volume} size={24} buttonClassName={iconButtonClass} />
+                <motion.button
+                  type="button"
+                  title={
+                    isFavorite ? "Remove from favorites" : "Add to favorites"
+                  }
+                  aria-label={
+                    isFavorite ? "Remove from favorites" : "Add to favorites"
+                  }
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.85 }}
+                  animate={isFavorite ? { scale: [1, 1.3, 0.94, 1] } : { scale: 1 }}
+                  transition={{ duration: 0.35, ease: "easeOut" }}
+                  className={`${iconButtonClass} ${isFavorite ? "text-red-500" : "dark:text-slate-200"}`}
+                  onClick={() => toggleFavorite(currentStation.stationuuid)}
+                >
+                  <Heart size={24} fill={isFavorite ? "currentColor" : "none"} />
+                </motion.button>
+                <motion.button
+                  type="button"
+                  onClick={locateCurrentStation}
+                  whileHover={{ scale: 1.1, y: -2 }}
+                  whileTap={{ scale: 0.88, y: 1 }}
+                  transition={buttonSpring}
+                  className={iconButtonClass}
+                  title="Show on Map"
+                  aria-label="Show station on map"
+                >
+                  <MapPin size={24} />
+                </motion.button>
+                <motion.button
+                  type="button"
+                  onClick={handleShuffle}
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.88 }}
+                  animate={{ rotate: shuffleClicks * 180 }}
+                  transition={{ type: "spring", stiffness: 360, damping: 22 }}
+                  className={iconButtonClass}
+                  title="Play Random Station"
+                  aria-label="Play random station"
+                >
+                  <Shuffle size={24} />
+                </motion.button>
+              </div>
+            </motion.div>
+          ) : (
+            // --- COLLAPSED LAYOUT ---
+            <motion.div
+              key="collapsed"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="flex items-center gap-3 px-2 justify-between"
+            >
+              {/* Station Info */}
+              <div className="min-w-0 flex-1 overflow-hidden">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={currentStation.stationuuid}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <h3 className="font-semibold text-primary truncate flex items-center gap-1.5">
+                      {isPlaying && (
+                        <span className="size-1.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
+                      )}
+                      <span className="truncate">{currentStation.name}</span>
                     </h3>
-                    <p className="text-[11px] text-secondary truncate">
-                      {currentStation.country || "Worldwide"}
+                    <p className="text-xs text-secondary truncate">
+                      {currentStation.country}
                     </p>
-                  </div>
-                </div>
+                  </motion.div>
+                </AnimatePresence>
+              </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={togglePlayPause}
-                    title={isPlaying ? "Pause (Space)" : "Play (Space)"}
-                    aria-label={isPlaying ? "Pause" : "Play"}
-                    className="size-8 rounded-full bg-black/[0.08] dark:bg-white/[0.12] hover:bg-black/[0.13] dark:hover:bg-white/[0.18] ring-1 ring-black/[0.06] dark:ring-white/[0.1] text-primary active:scale-[0.93] transition-all cursor-pointer flex items-center justify-center mr-0.5"
-                  >
-                    {renderTransportIcon(15)}
-                  </button>
-                  <Volume
-                    setVolume={setVolume}
-                    volume={volume}
-                    size={17}
-                    buttonClassName={utilityBtnClass}
-                  />
-                  <motion.button
-                    type="button"
-                    title={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                    aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                    whileTap={{ scale: 0.85 }}
-                    className={`${utilityBtnClass} ${
-                      isFavorite ? "!text-red-500" : ""
-                    }`}
-                    onClick={() => toggleFavorite(currentStation.stationuuid)}
-                  >
-                    <Heart size={17} fill={isFavorite ? "currentColor" : "none"} />
-                  </motion.button>
-                  <button
-                    type="button"
-                    onClick={handleExpand}
-                    title="Expand"
-                    aria-label="Expand player"
-                    className={utilityBtnClass}
-                  >
-                    <ChevronUp size={17} />
-                  </button>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
+              {/* Controls */}
+              <div className="flex items-center gap-1 text-primary shrink-0">
+                <motion.button
+                  type="button"
+                  onClick={togglePlayPause}
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.88 }}
+                  transition={buttonSpring}
+                  className={utilityButtonClass}
+                  title={isPlaying ? "Pause" : "Play"}
+                  aria-label={isPlaying ? "Pause" : "Play"}
+                >
+                  {renderPlayStateIcon(20, "collapsed")}
+                </motion.button>
+                <Volume setVolume={setVolume} volume={volume} size={20} buttonClassName={utilityButtonClass} />
+                <motion.button
+                  type="button"
+                  title={
+                    isFavorite ? "Remove from favorites" : "Add to favorites"
+                  }
+                  aria-label={
+                    isFavorite ? "Remove from favorites" : "Add to favorites"
+                  }
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.85 }}
+                  animate={isFavorite ? { scale: [1, 1.3, 0.94, 1] } : { scale: 1 }}
+                  transition={{ duration: 0.35, ease: "easeOut" }}
+                  className={`${utilityButtonClass} ${isFavorite ? "text-red-500" : "dark:text-slate-200"}`}
+                  onClick={() => toggleFavorite(currentStation.stationuuid)}
+                >
+                  <Heart size={20} fill={isFavorite ? "currentColor" : "none"} />
+                </motion.button>
+                <motion.button
+                  type="button"
+                  onClick={() => setIsExpanded(true)}
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.88 }}
+                  transition={buttonSpring}
+                  className={utilityButtonClass}
+                  title="Expand"
+                  aria-label="Expand player"
+                >
+                  <Maximize2 size={20} />
+                </motion.button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.div>
     </div>
   );
