@@ -58,7 +58,12 @@ function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-background">
-      <Toaster/>
+      <Toaster
+        toastOptions={{
+          className: "text-xs font-medium",
+          style: { maxWidth: "420px", padding: "8px 12px" },
+        }}
+      />
       <MapLibreMap />
       <LoadingCounter />
       <SearchStations />
